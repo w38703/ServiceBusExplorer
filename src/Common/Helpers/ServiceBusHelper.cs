@@ -36,6 +36,8 @@ using System.Threading.Tasks;
 using System.Xml;
 
 using Azure.Messaging.ServiceBus.Administration;
+using Azure.Messaging.ServiceBus;
+using Azure.Core;
 
 using Microsoft.ServiceBus;
 using Microsoft.ServiceBus.Messaging;
@@ -138,6 +140,9 @@ namespace ServiceBusExplorer
         private Microsoft.ServiceBus.NamespaceManager namespaceManager;
         private AzureNotificationHubs.NamespaceManager notificationHubNamespaceManager;
         private MessagingFactory messagingFactory;
+        // Modern Azure Service Bus clients for Entra ID support
+        private ServiceBusClient serviceBusClient;
+        private ServiceBusAdministrationClient administrationClient;
         private bool traceEnabled;
         private string scheme = DefaultScheme;
         private AzureNotificationHubs.TokenProvider notificationHubTokenProvider;
@@ -380,6 +385,19 @@ namespace ServiceBusExplorer
             }
         }
 
+    /// <summary>
+    /// True when topic entity object was initialized (SAS mode or after future migration phases).
+    /// </summary>
+    public bool TopicEntityAvailable => serviceBusTopic != null;
+    public bool QueueEntityAvailable => serviceBusQueue != null;
+    public bool SubscriptionEntityAvailable => serviceBusSubscription != null;
+    public bool RuleEntityAvailable => serviceBusRule != null;
+    public bool RelayEntityAvailable => serviceBusRelay != null;
+    public bool EventHubEntityAvailable => serviceBusEventHub != null;
+    public bool ConsumerGroupEntityAvailable => serviceBusConsumerGroup != null;
+    public bool PartitionEntityAvailable => serviceBusPartition != null;
+    public bool NotificationHubEntityAvailable => serviceBusNotificationHub != null;
+
         /// <summary>
         /// Gets the current namespace manager.
         /// </summary>
@@ -519,6 +537,63 @@ namespace ServiceBusExplorer
         }
 
         /// <summary>
+        /// Gets or sets the ServiceBusClient for modern Azure Service Bus operations
+        /// </summary>
+        public ServiceBusClient ServiceBusClient
+        {
+            get
+            {
+                var stackTrace = new System.Diagnostics.StackTrace();
+                var callingMethod = stackTrace.GetFrame(1)?.GetMethod();
+                var callingClass = callingMethod?.DeclaringType?.Name;
+                WriteToLogIf(true, $"[ServiceBusClient Property] Accessed from {callingClass}.{callingMethod?.Name}. Current client null? {serviceBusClient == null}");
+                
+                lock (this)
+                {
+                    if (serviceBusClient == null)
+                    {
+                        WriteToLogIf(true, $"[ServiceBusClient Property] Creating new ServiceBusClient via CreateServiceBusClient");
+                        serviceBusClient = CreateServiceBusClient();
+                    }
+                    return serviceBusClient;
+                }
+            }
+            set
+            {
+                WriteToLogIf(true, $"[ServiceBusClient Property] Set to: {(value == null ? "<null>" : "ServiceBusClient instance")}");
+                lock (this)
+                {
+                    serviceBusClient = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the ServiceBusAdministrationClient for modern Azure Service Bus management operations
+        /// </summary>
+        public ServiceBusAdministrationClient ServiceBusAdministrationClient
+        {
+            get
+            {
+                lock (this)
+                {
+                    if (administrationClient == null)
+                    {
+                        administrationClient = CreateAdministrationClient();
+                    }
+                    return administrationClient;
+                }
+            }
+            set
+            {
+                lock (this)
+                {
+                    administrationClient = value;
+                }
+            }
+        }
+
+        /// <summary>
         /// Gets or sets the dictionary containing serviceBus accounts.
         /// </summary>
         public Dictionary<string, ServiceBusNamespace> ServiceBusNamespaces { get; set; }
@@ -624,6 +699,99 @@ namespace ServiceBusExplorer
         }
 
         /// <summary>
+        /// Creates a new ServiceBusClient object for modern Azure Service Bus operations.
+        /// </summary>
+        /// <returns>A ServiceBusClient object.</returns>
+        public ServiceBusClient CreateServiceBusClient()
+        {
+            WriteToLogIf(true, $"[CreateServiceBusClient] Starting. serviceBusNamespaceInstance null? {serviceBusNamespaceInstance == null}");
+            WriteToLogIf(true, $"[CreateServiceBusClient] AuthenticationType: {serviceBusNamespaceInstance?.AuthenticationType.ToString() ?? "<null>"}");
+            WriteToLogIf(true, $"[CreateServiceBusClient] ConnectionString null/empty? {string.IsNullOrEmpty(ConnectionString)}");
+            
+            ServiceBusClient client;
+
+            if (serviceBusNamespaceInstance?.AuthenticationType == ServiceBusNamespaceAuthenticationType.EntraId)
+            {
+                WriteToLogIf(true, $"[CreateServiceBusClient] Using Entra ID authentication path");
+                // Use Azure Identity authentication
+                if (serviceBusNamespaceInstance.TokenCredential == null)
+                {
+                    throw new InvalidOperationException("TokenCredential is required for Entra ID authentication but is null.");
+                }
+
+                WriteToLogIf(true, $"[CreateServiceBusClient] Creating ServiceBusClient with Uri: {serviceBusNamespaceInstance.Uri}");
+                client = new ServiceBusClient(serviceBusNamespaceInstance.Uri, serviceBusNamespaceInstance.TokenCredential);
+                WriteToLogIf(true, "ServiceBusClient created using Entra ID authentication.");
+            }
+            else
+            {
+                WriteToLogIf(true, $"[CreateServiceBusClient] Using connection string authentication path");
+                // Use connection string (SAS authentication)
+                if (string.IsNullOrEmpty(ConnectionString))
+                {
+                    throw new InvalidOperationException("ConnectionString is required for SAS authentication but is null or empty.");
+                }
+
+                // Additional check: make sure this is a valid SAS connection string, not an Entra ID connection string
+                if (ConnectionString.Contains("EntraId=true"))
+                {
+                    throw new InvalidOperationException("Cannot create ServiceBusClient with SAS method when Entra ID connection string is provided. This indicates a configuration error.");
+                }
+
+                WriteToLogIf(true, $"[CreateServiceBusClient] About to access ConnectionStringWithoutEntityPath");
+                try
+                {
+                    var connectionStringWithoutEntity = ConnectionStringWithoutEntityPath;
+                    WriteToLogIf(true, $"[CreateServiceBusClient] ConnectionStringWithoutEntityPath: {connectionStringWithoutEntity}");
+                    client = new ServiceBusClient(connectionStringWithoutEntity);
+                    WriteToLogIf(true, "ServiceBusClient created using connection string authentication.");
+                }
+                catch (Exception ex)
+                {
+                    WriteToLogIf(true, $"[CreateServiceBusClient] Exception accessing ConnectionStringWithoutEntityPath: {ex.GetType().Name}: {ex.Message}");
+                    throw;
+                }
+            }
+
+            WriteToLogIf(true, $"[CreateServiceBusClient] ServiceBusClient created successfully");
+            return client;
+        }
+
+        /// <summary>
+        /// Creates a new ServiceBusAdministrationClient object for modern Azure Service Bus management operations.
+        /// </summary>
+        /// <returns>A ServiceBusAdministrationClient object.</returns>
+        public ServiceBusAdministrationClient CreateAdministrationClient()
+        {
+            ServiceBusAdministrationClient adminClient;
+
+            if (serviceBusNamespaceInstance?.AuthenticationType == ServiceBusNamespaceAuthenticationType.EntraId)
+            {
+                // Use Azure Identity authentication
+                if (serviceBusNamespaceInstance.TokenCredential == null)
+                {
+                    throw new InvalidOperationException("TokenCredential is required for Entra ID authentication but is null.");
+                }
+
+                adminClient = new ServiceBusAdministrationClient(serviceBusNamespaceInstance.Uri, serviceBusNamespaceInstance.TokenCredential);
+                WriteToLogIf(traceEnabled, "ServiceBusAdministrationClient created using Entra ID authentication.");
+            }
+            else
+            {
+                // Use connection string (SAS authentication)
+                if (string.IsNullOrEmpty(ConnectionString))
+                {
+                    throw new InvalidOperationException("ConnectionString is required for SAS authentication but is null or empty.");
+                }
+
+                adminClient = new ServiceBusAdministrationClient(ConnectionStringWithoutEntityPath);
+                WriteToLogIf(traceEnabled, "ServiceBusAdministrationClient created using connection string authentication.");
+            }
+
+            return adminClient;
+        }
+
+        /// <summary>
         /// Connects the ServiceBusHelper object to service bus namespace contained in the ServiceBusNamespaces dictionary.
         /// </summary>
         /// <param name="serviceBusNamespace">The Service Bus namespace.</param>
@@ -632,75 +800,176 @@ namespace ServiceBusExplorer
         {
             this.serviceBusNamespaceInstance = serviceBusNamespace;
 
-            if (string.IsNullOrWhiteSpace(serviceBusNamespace?.ConnectionString))
+            // Validate connection parameters based on authentication type
+            if (serviceBusNamespace.AuthenticationType == ServiceBusNamespaceAuthenticationType.EntraId)
             {
-                throw new ArgumentException(ServiceBusConnectionStringCannotBeNull);
+                if (string.IsNullOrWhiteSpace(serviceBusNamespace?.Uri))
+                {
+                    throw new ArgumentException("Service Bus namespace URI cannot be null for Entra ID authentication.");
+                }
+                if (serviceBusNamespace.TokenCredential == null)
+                {
+                    throw new ArgumentException("TokenCredential cannot be null for Entra ID authentication.");
+                }
             }
-
-            if (!TestNamespaceHostIsContactable(serviceBusNamespace))
+            else
             {
-                throw new Exception($"Could not contact host in connection string: { serviceBusNamespace.ConnectionString }.");
+                if (string.IsNullOrWhiteSpace(serviceBusNamespace?.ConnectionString))
+                {
+                    throw new ArgumentException(ServiceBusConnectionStringCannotBeNull);
+                }
+                
+                if (!TestNamespaceHostIsContactable(serviceBusNamespace))
+                {
+                    throw new Exception($"Could not contact host in connection string: { serviceBusNamespace.ConnectionString }.");
+                }
             }
 
             var func = (() =>
             {
-                connectionString = serviceBusNamespace.ConnectionString;
-                currentSharedAccessKey = serviceBusNamespace.SharedAccessKey;
-                currentSharedAccessKeyName = serviceBusNamespace.SharedAccessKeyName;
-
-                // The NamespaceManager class can be used for managing entities,
-                // such as queues, topics, subscriptions, and rules, in your service namespace.
-                // You must provide service namespace address and access credentials in order
-                // to manage your service namespace.
-                namespaceManager = Microsoft.ServiceBus.NamespaceManager.CreateFromConnectionString(ConnectionStringWithoutEntityPath);
-
-                // Set retry count
-                if (namespaceManager.Settings.RetryPolicy is Microsoft.ServiceBus.RetryExponential defaultServiceBusRetryExponential)
-                {
-                    namespaceManager.Settings.RetryPolicy = new Microsoft.ServiceBus.RetryExponential(defaultServiceBusRetryExponential.MinimalBackoff,
-                                                                                            defaultServiceBusRetryExponential.MaximumBackoff,
-                                                                                            RetryHelper.RetryCount);
-                }
-
                 try
                 {
-                    notificationHubNamespaceManager = AzureNotificationHubs.NamespaceManager.CreateFromConnectionString(serviceBusNamespace.ConnectionStringWithoutTransportType);
+                WriteToLogIf(traceEnabled, $"Connect: Starting entity initialization. AuthType={serviceBusNamespace.AuthenticationType}");
+                if (serviceBusNamespace.AuthenticationType == ServiceBusNamespaceAuthenticationType.EntraId)
+                {
+                    // Handle Entra ID authentication
+                    connectionString = serviceBusNamespace.ConnectionString; // This will be the EntraId: format
+                    
+                    // Phase 6.2 scope: queues, topics, subscriptions, and rules migrated to modern SDK.
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Initializing entities with modern SDK...");
+                    
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Creating ServiceBusQueue entity...");
+                    serviceBusQueue = CreateServiceBusEntity(
+                        static (sbn, nsmgr) => new ServiceBusQueue(sbn, nsmgr),
+                        static (sbn, adminClient) => new ServiceBusQueue(sbn, adminClient));
+                    WriteToLogIf(traceEnabled, $"Entra ID mode: ServiceBusQueue created: {serviceBusQueue != null}");
+                    
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Creating ServiceBusTopic entity...");
+                    serviceBusTopic = CreateServiceBusEntity(
+                        static (sbn, nsmgr) => new ServiceBusTopic(sbn, nsmgr),
+                        static (sbn, adminClient) => new ServiceBusTopic(sbn, adminClient));
+                    WriteToLogIf(traceEnabled, $"Entra ID mode: ServiceBusTopic created: {serviceBusTopic != null}");
+                    
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Creating ServiceBusSubscription entity...");
+                    serviceBusSubscription = CreateServiceBusEntity(
+                        static (sbn, nsmgr) => new ServiceBusSubscription(sbn, nsmgr),
+                        static (sbn, adminClient) => new ServiceBusSubscription(sbn, adminClient));
+                    WriteToLogIf(traceEnabled, $"Entra ID mode: ServiceBusSubscription created: {serviceBusSubscription != null}");
+                    
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Creating ServiceBusRule entity...");
+                    serviceBusRule = CreateServiceBusEntity(
+                        static (sbn, nsmgr) => new ServiceBusRule(sbn, nsmgr),
+                        static (sbn, adminClient) => new ServiceBusRule(sbn, adminClient));
+                    WriteToLogIf(traceEnabled, $"Entra ID mode: ServiceBusRule created: {serviceBusRule != null}");
+                    
+                    // Avoid instantiating legacy-only entities with a null NamespaceManager to prevent NullReferenceExceptions.
+                    WriteToLogIf(traceEnabled, "Entra ID mode: Setting legacy-only entities to null...");
+                    serviceBusRelay = null;
+                    serviceBusNotificationHub = null;
+                    serviceBusEventHub = null;
+                    serviceBusConsumerGroup = null;
+                    serviceBusPartition = null;
+                    WriteToLogIf(traceEnabled, $"Entra ID mode entity summary: Queue={(serviceBusQueue!=null)}, Topic={(serviceBusTopic!=null)}, Sub={(serviceBusSubscription!=null)}, Rule={(serviceBusRule!=null)}, Relay={(serviceBusRelay!=null)}, EventHub={(serviceBusEventHub!=null)}, CG={(serviceBusConsumerGroup!=null)}, Part={(serviceBusPartition!=null)}");
+                    
+                    // The legacy namespaceManager will not be used for Entra ID connections
+                    namespaceManager = null; // Mark as not available for Entra ID
+                    
+                    // Skip notification hub setup for Entra ID for now
+                    notificationHubNamespaceManager = null;
+                }
+                else
+                {
+                    // Handle SAS authentication (existing logic)
+                    connectionString = serviceBusNamespace.ConnectionString;
+                    currentSharedAccessKey = serviceBusNamespace.SharedAccessKey;
+                    currentSharedAccessKeyName = serviceBusNamespace.SharedAccessKeyName;
+
+                    // Existing SAS path: initialize all legacy entities.
+                    serviceBusQueue = CreateServiceBusEntity(
+                        static (sbn, nsmgr) => new ServiceBusQueue(sbn, nsmgr),
+                        static (sbn, adminClient) => new ServiceBusQueue(sbn, adminClient));
+                    serviceBusTopic = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusTopic(sbn, nsmgr));
+                    serviceBusSubscription = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusSubscription(sbn, nsmgr));
+                    serviceBusRule = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusRule(sbn, nsmgr));
+                    serviceBusRelay = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusRelay(sbn, nsmgr));
+                    serviceBusNotificationHub = CreateServiceBusEntity((sbn, nsmgr) => new ServiceBusNotificationHub(sbn, nsmgr, notificationHubNamespaceManager));
+                    serviceBusEventHub = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusEventHub(sbn, nsmgr));
+                    serviceBusConsumerGroup = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusConsumerGroup(sbn, nsmgr));
+                    serviceBusPartition = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusPartition(sbn, nsmgr));
+                    
+                    // The NamespaceManager class can be used for managing entities,
+                    // such as queues, topics, subscriptions, and rules, in your service namespace.
+                    // You must provide service namespace address and access credentials in order
+                    // to manage your service namespace.
+                    namespaceManager = Microsoft.ServiceBus.NamespaceManager.CreateFromConnectionString(ConnectionStringWithoutEntityPath);
 
                     // Set retry count
-                    if (notificationHubNamespaceManager.Settings.RetryPolicy is AzureNotificationHubs.RetryExponential defaultNotificationHubsRetryExponential)
+                    if (namespaceManager.Settings.RetryPolicy is Microsoft.ServiceBus.RetryExponential defaultServiceBusRetryExponential)
                     {
-                        notificationHubNamespaceManager.Settings.RetryPolicy = new AzureNotificationHubs.RetryExponential(defaultNotificationHubsRetryExponential.MinimalBackoff,
-                                                                                                                        defaultNotificationHubsRetryExponential.MaximumBackoff,
-                                                                                                                        defaultNotificationHubsRetryExponential.DeltaBackoff,
-                                                                                                                        defaultNotificationHubsRetryExponential.TerminationTimeBuffer,
-                                                                                                                        RetryHelper.RetryCount);
+                        namespaceManager.Settings.RetryPolicy = new Microsoft.ServiceBus.RetryExponential(defaultServiceBusRetryExponential.MinimalBackoff,
+                                                                                                defaultServiceBusRetryExponential.MaximumBackoff,
+                                                                                                RetryHelper.RetryCount);
+                    }
+
+                    try
+                    {
+                        notificationHubNamespaceManager = AzureNotificationHubs.NamespaceManager.CreateFromConnectionString(serviceBusNamespace.ConnectionStringWithoutTransportType);
+
+                        // Set retry count
+                        if (notificationHubNamespaceManager.Settings.RetryPolicy is AzureNotificationHubs.RetryExponential defaultNotificationHubsRetryExponential)
+                        {
+                            notificationHubNamespaceManager.Settings.RetryPolicy = new AzureNotificationHubs.RetryExponential(defaultNotificationHubsRetryExponential.MinimalBackoff,
+                                                                                                                            defaultNotificationHubsRetryExponential.MaximumBackoff,
+                                                                                                                            defaultNotificationHubsRetryExponential.DeltaBackoff,
+                                                                                                                            defaultNotificationHubsRetryExponential.TerminationTimeBuffer,
+                                                                                                                            RetryHelper.RetryCount);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // ignored
                     }
                 }
-                catch (Exception)
+
+                // Set namespace URI based on authentication type
+                if (serviceBusNamespace.AuthenticationType == ServiceBusNamespaceAuthenticationType.EntraId)
                 {
-                    // ignored
+                    namespaceUri = new Uri(serviceBusNamespace.Uri);
+                    WriteToLogIf(traceEnabled, string.Format(CultureInfo.CurrentCulture, ServiceBusIsConnected, namespaceUri.AbsoluteUri));
+                    WriteToLogIf(traceEnabled, $"Connect: NamespaceUri set to {namespaceUri}. QueueEntityAvailable={QueueEntityAvailable}");
                 }
-
-                serviceBusQueue = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusQueue(sbn, nsmgr));
-                serviceBusTopic = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusTopic(sbn, nsmgr));
-                serviceBusSubscription = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusSubscription(sbn, nsmgr));
-                serviceBusRule = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusRule(sbn, nsmgr));
-                serviceBusRelay = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusRelay(sbn, nsmgr));
-                serviceBusNotificationHub = CreateServiceBusEntity((sbn, nsmgr) => new ServiceBusNotificationHub(sbn, nsmgr, notificationHubNamespaceManager));
-                serviceBusEventHub = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusEventHub(sbn, nsmgr));
-                serviceBusConsumerGroup = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusConsumerGroup(sbn, nsmgr));
-                serviceBusPartition = CreateServiceBusEntity(static (sbn, nsmgr) => new ServiceBusPartition(sbn, nsmgr));
-
-                WriteToLogIf(traceEnabled, string.Format(CultureInfo.CurrentCulture, ServiceBusIsConnected, namespaceManager.Address.AbsoluteUri));
-                namespaceUri = namespaceManager.Address;
+                else
+                {
+                    WriteToLogIf(traceEnabled, string.Format(CultureInfo.CurrentCulture, ServiceBusIsConnected, namespaceManager.Address.AbsoluteUri));
+                    namespaceUri = namespaceManager.Address;
+                    WriteToLogIf(traceEnabled, $"Connect: Legacy namespace manager address {namespaceUri}");
+                }
+                
                 connectionStringType = serviceBusNamespace.ConnectionStringType;
                 ns = IsCloudNamespace ? namespaceUri.Host.Split('.')[0] : namespaceUri.Segments[namespaceUri.Segments.Length - 1];
 
-                // As the name suggests, the MessagingFactory class is a Factory class that allows to create
-                // instances of the QueueClient, TopicClient and SubscriptionClient classes.
-                MessagingFactory = MessagingFactory.CreateFromConnectionString(ConnectionStringWithoutEntityPath);
-                WriteToLogIf(traceEnabled, MessageFactorySuccessfullyCreated);
-                return true;
+                // Only create legacy MessagingFactory for SAS authentication.
+                if (serviceBusNamespace.AuthenticationType != ServiceBusNamespaceAuthenticationType.EntraId)
+                {
+                    // As the name suggests, the MessagingFactory class is a Factory class that allows to create
+                    // instances of the QueueClient, TopicClient and SubscriptionClient classes.
+                    MessagingFactory = MessagingFactory.CreateFromConnectionString(ConnectionStringWithoutEntityPath);
+                    WriteToLogIf(traceEnabled, MessageFactorySuccessfullyCreated);
+                }
+                    WriteToLogIf(traceEnabled, "Connect: Completed entity initialization successfully.");
+                    return true;
+                }
+                catch (NullReferenceException nre)
+                {
+                    writeToLog($"[Connect][NRE] {nre.Message}\nStack: {nre.StackTrace}");
+                    writeToLog($"[Connect][NRE] Diagnostics -> nsInstanceNull={(serviceBusNamespaceInstance==null)}, namespaceManagerNull={(namespaceManager==null)}, adminClientNull={(ServiceBusAdministrationClient==null)}, queueNull={(serviceBusQueue==null)}");
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    writeToLog($"[Connect][Error] {ex.GetType().Name}: {ex.Message}\nStack: {ex.StackTrace}");
+                    throw;
+                }
             });
             return RetryHelper.RetryFunc(func, writeToLog);
         }
@@ -4309,6 +4578,51 @@ namespace ServiceBusExplorer
             return entity;
         }
 
+        private T CreateServiceBusEntity<T>(
+            Func<ServiceBusNamespace, NamespaceManager, T> legacyInitialization,
+            Func<ServiceBusNamespace, ServiceBusAdministrationClient, T> modernInitialization) where T : IServiceBusEntity
+        {
+            T entity;
+            
+            // Use modern ServiceBusAdministrationClient when available (for both SAS and Entra ID)
+            try
+            {
+                var adminClient = ServiceBusAdministrationClient;
+                if (adminClient != null)
+                {
+                    entity = modernInitialization(serviceBusNamespaceInstance, adminClient);
+                }
+                else if (namespaceManager != null)
+                {
+                    // Fallback to legacy NamespaceManager
+                    entity = legacyInitialization(serviceBusNamespaceInstance, namespaceManager);
+                }
+                else
+                {
+                    throw new InvalidOperationException("Neither ServiceBusAdministrationClient nor NamespaceManager is available.");
+                }
+            }
+            catch (Exception ex) when (!(ex is InvalidOperationException && ex.Message.Contains("Neither ServiceBusAdministrationClient nor NamespaceManager")))
+            {
+                // If ServiceBusAdministrationClient creation fails, fallback to NamespaceManager
+                WriteToLogIf(traceEnabled, $"Failed to create ServiceBusAdministrationClient, falling back to NamespaceManager: {ex.Message}");
+                if (namespaceManager != null)
+                {
+                    entity = legacyInitialization(serviceBusNamespaceInstance, namespaceManager);
+                }
+                else
+                {
+                    throw new InvalidOperationException("Neither ServiceBusAdministrationClient nor NamespaceManager is available.");
+                }
+            }
+
+            entity.Scheme = scheme;
+            entity.OnCreate += args => OnCreate?.Invoke(args);
+            entity.OnDelete += args => OnDelete?.Invoke(args);
+            entity.WriteToLog = (message, async) => WriteToLogIf(traceEnabled, message, async);
+            return entity;
+        }
+
         private static Encoding GetEncoding()
         {
             switch (encodingType)
@@ -4345,6 +4659,421 @@ namespace ServiceBusExplorer
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Cleans up Service Bus client resources
+        /// </summary>
+        public void CleanupServiceBusClients()
+        {
+            try
+            {
+                serviceBusClient?.DisposeAsync().GetAwaiter().GetResult();
+                serviceBusClient = null;
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error disposing ServiceBusClient: {ex.Message}");
+            }
+
+            try
+            {
+                // ServiceBusAdministrationClient doesn't have dispose method, just null it out
+                administrationClient = null;
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error cleaning up ServiceBusAdministrationClient: {ex.Message}");
+            }
+        }
+
+        #endregion
+
+        #region Modern SDK Message Operations
+
+        /// <summary>
+        /// Receives messages from a subscription using modern Azure.Messaging.ServiceBus SDK
+        /// </summary>
+        public async Task<List<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage>> ReceiveMessagesAsync(
+            string topicName,
+            string subscriptionName,
+            int messageCount = 10,
+            TimeSpan? maxWaitTime = null,
+            bool receiveAndDelete = false,
+            bool fromDeadLetter = false,
+            bool fromTransferDeadLetter = false)
+        {
+            if (string.IsNullOrWhiteSpace(topicName))
+                throw new ArgumentException($"'{nameof(topicName)}' cannot be null or whitespace.", nameof(topicName));
+            
+            if (string.IsNullOrWhiteSpace(subscriptionName))
+                throw new ArgumentException($"'{nameof(subscriptionName)}' cannot be null or whitespace.", nameof(subscriptionName));
+
+            var client = ServiceBusClient;
+            var messages = new List<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage>();
+
+            try
+            {
+                Azure.Messaging.ServiceBus.ServiceBusReceiver receiver;
+                
+                if (fromDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            ReceiveMode = receiveAndDelete ? 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.ReceiveAndDelete : 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.PeekLock,
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.DeadLetter
+                        });
+                }
+                else if (fromTransferDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            ReceiveMode = receiveAndDelete ? 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.ReceiveAndDelete : 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.PeekLock,
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.TransferDeadLetter
+                        });
+                }
+                else
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName,
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            ReceiveMode = receiveAndDelete ? 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.ReceiveAndDelete : 
+                                Azure.Messaging.ServiceBus.ServiceBusReceiveMode.PeekLock
+                        });
+                }
+
+                await using (receiver)
+                {
+                    // Add timeout protection
+                    using (var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(45)))
+                    {
+                        var waitTime = maxWaitTime ?? TimeSpan.FromSeconds(5);
+                        var receivedMessages = await receiver.ReceiveMessagesAsync(messageCount, waitTime, timeoutCts.Token);
+                        
+                        messages.AddRange(receivedMessages);
+                        
+                        WriteToLogIf(traceEnabled, 
+                            $"Received {messages.Count} messages from subscription {subscriptionName} on topic {topicName}" +
+                            (fromDeadLetter ? " (Dead Letter)" : fromTransferDeadLetter ? " (Transfer Dead Letter)" : ""));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error receiving messages: {ex.Message}");
+                throw;
+            }
+
+            return messages;
+        }
+
+        /// <summary>
+        /// Peeks messages from a subscription using modern Azure.Messaging.ServiceBus SDK
+        /// <summary>
+        /// Modern SDK implementation for peeking messages using Azure.Messaging.ServiceBus
+        /// Follows Microsoft sample pattern for continuous peeking with sequence numbers
+        /// </summary>
+        public async Task<List<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage>> PeekMessagesAsync(
+            string topicName,
+            string subscriptionName,
+            int messageCount = 10,
+            long? fromSequenceNumber = null,
+            bool fromDeadLetter = false,
+            bool fromTransferDeadLetter = false)
+        {
+            if (string.IsNullOrWhiteSpace(topicName))
+                throw new ArgumentException($"'{nameof(topicName)}' cannot be null or whitespace.", nameof(topicName));
+            
+            if (string.IsNullOrWhiteSpace(subscriptionName))
+                throw new ArgumentException($"'{nameof(subscriptionName)}' cannot be null or whitespace.", nameof(subscriptionName));
+
+            var client = ServiceBusClient;
+            var allMessages = new List<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage>();
+
+            try
+            {
+                Azure.Messaging.ServiceBus.ServiceBusReceiver receiver;
+                
+                if (fromDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.DeadLetter
+                        });
+                }
+                else if (fromTransferDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.TransferDeadLetter
+                        });
+                }
+                else
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName);
+                }
+
+                await using (receiver)
+                {
+                    // Use Microsoft sample pattern for continuous peeking
+                    const int batchSize = 32; // Reasonable batch size to avoid overwhelming
+                    var remainingCount = messageCount;
+                    long? nextSequenceNumber = fromSequenceNumber;
+                    
+                    while (remainingCount > 0)
+                    {
+                        var currentBatchSize = Math.Min(remainingCount, batchSize);
+                        IReadOnlyList<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage> peekedMessages;
+                        
+                        if (nextSequenceNumber.HasValue)
+                        {
+                            peekedMessages = await receiver.PeekMessagesAsync(maxMessages: currentBatchSize, fromSequenceNumber: nextSequenceNumber.Value);
+                        }
+                        else
+                        {
+                            peekedMessages = await receiver.PeekMessagesAsync(maxMessages: currentBatchSize);
+                        }
+                        
+                        // If no messages returned, we're done
+                        if (peekedMessages.Count == 0)
+                        {
+                            break;
+                        }
+                        
+                        // Add messages to our result
+                        allMessages.AddRange(peekedMessages);
+                        remainingCount -= peekedMessages.Count;
+                        
+                        // If we got fewer messages than requested in this batch, no more messages are available
+                        if (peekedMessages.Count < currentBatchSize)
+                        {
+                            break;
+                        }
+                        
+                        // Set up for next batch - start from the message after the last one
+                        var lastMessage = peekedMessages[peekedMessages.Count - 1];
+                        nextSequenceNumber = lastMessage.SequenceNumber + 1;
+                    }
+                    
+                    WriteToLogIf(traceEnabled, 
+                        $"Peeked {allMessages.Count} messages from subscription {subscriptionName} on topic {topicName}" +
+                        (fromDeadLetter ? " (Dead Letter)" : fromTransferDeadLetter ? " (Transfer Dead Letter)" : ""));
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error peeking messages: {ex.Message}");
+                throw;
+            }
+
+            return allMessages;
+        }
+
+        /// <summary>
+        /// Modern SDK implementation that directly returns BrokeredMessages to avoid batch collection issues
+        /// </summary>
+        public async Task<List<Microsoft.ServiceBus.Messaging.BrokeredMessage>> PeekBrokeredMessagesAsync(
+            string topicName,
+            string subscriptionName,
+            int messageCount = 10,
+            long? fromSequenceNumber = null,
+            bool fromDeadLetter = false,
+            bool fromTransferDeadLetter = false,
+            object messageInspector = null)
+        {
+            if (string.IsNullOrWhiteSpace(topicName))
+                throw new ArgumentException($"'{nameof(topicName)}' cannot be null or whitespace.", nameof(topicName));
+            
+            if (string.IsNullOrWhiteSpace(subscriptionName))
+                throw new ArgumentException($"'{nameof(subscriptionName)}' cannot be null or whitespace.", nameof(subscriptionName));
+
+            var client = ServiceBusClient;
+            var allBrokeredMessages = new List<Microsoft.ServiceBus.Messaging.BrokeredMessage>();
+
+            try
+            {
+                Azure.Messaging.ServiceBus.ServiceBusReceiver receiver;
+                
+                if (fromDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.DeadLetter
+                        });
+                }
+                else if (fromTransferDeadLetter)
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName, 
+                        new Azure.Messaging.ServiceBus.ServiceBusReceiverOptions
+                        {
+                            SubQueue = Azure.Messaging.ServiceBus.SubQueue.TransferDeadLetter
+                        });
+                }
+                else
+                {
+                    receiver = client.CreateReceiver(topicName, subscriptionName);
+                }
+
+                await using (receiver)
+                {
+                    // Use Microsoft sample pattern for continuous peeking, but process immediately
+                    const int batchSize = 32; // Reasonable batch size
+                    var remainingCount = messageCount;
+                    long? nextSequenceNumber = fromSequenceNumber;
+                    
+                    while (remainingCount > 0)
+                    {
+                        var currentBatchSize = Math.Min(remainingCount, batchSize);
+                        IReadOnlyList<Azure.Messaging.ServiceBus.ServiceBusReceivedMessage> peekedMessages;
+                        
+                        if (nextSequenceNumber.HasValue)
+                        {
+                            peekedMessages = await receiver.PeekMessagesAsync(maxMessages: currentBatchSize, fromSequenceNumber: nextSequenceNumber.Value);
+                        }
+                        else
+                        {
+                            peekedMessages = await receiver.PeekMessagesAsync(maxMessages: currentBatchSize);
+                        }
+                        
+                        // If no messages returned, we're done
+                        if (peekedMessages.Count == 0)
+                        {
+                            break;
+                        }
+                        
+                        // Process each message immediately to avoid corruption
+                        foreach (var message in peekedMessages)
+                        {
+                            try
+                            {
+                                // Cache ALL properties BEFORE accessing body
+                                var sequenceNumber = message.SequenceNumber;
+                                var messageId = message.MessageId;
+                                var subject = message.Subject;
+                                var enqueuedTime = message.EnqueuedTime;
+                                var sessionId = message.SessionId;
+                                var replyTo = message.ReplyTo;
+                                var to = message.To;
+                                var correlationId = message.CorrelationId;
+                                var timeToLive = message.TimeToLive;
+                                var partitionKey = message.PartitionKey;
+                                var replyToSessionId = message.ReplyToSessionId;
+                                
+                                // Cache application properties
+                                var applicationProperties = new Dictionary<string, object>();
+                                foreach (var prop in message.ApplicationProperties)
+                                {
+                                    applicationProperties[prop.Key] = prop.Value;
+                                }
+                                
+                                // NOW access the body - this will corrupt the message object
+                                var bodyBytes = message.Body.ToMemory().ToArray();
+                                var bodyStream = new System.IO.MemoryStream(bodyBytes);
+                                
+                                // Create BrokeredMessage using cached properties only
+                                var brokeredMessage = new Microsoft.ServiceBus.Messaging.BrokeredMessage(bodyStream)
+                                {
+                                    MessageId = messageId,
+                                    SessionId = sessionId,
+                                    ReplyTo = replyTo,
+                                    To = to,
+                                    Label = subject,
+                                    CorrelationId = correlationId,
+                                    TimeToLive = timeToLive,
+                                    PartitionKey = partitionKey,
+                                    ReplyToSessionId = replyToSessionId
+                                };
+
+                                // Copy application properties
+                                foreach (var prop in applicationProperties)
+                                {
+                                    brokeredMessage.Properties[prop.Key] = prop.Value;
+                                }
+                                
+                                // Apply message inspector if provided
+                                if (messageInspector != null && messageInspector is ServiceBusExplorer.Helpers.IBrokeredMessageInspector inspector)
+                                {
+                                    brokeredMessage = inspector.AfterReceiveMessage(brokeredMessage);
+                                }
+                                
+                                if (brokeredMessage != null)
+                                {
+                                    allBrokeredMessages.Add(brokeredMessage);
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                WriteToLogIf(traceEnabled, $"Error processing individual message: {ex.Message}");
+                                // Continue with next message
+                                continue;
+                            }
+                        }
+                        
+                        remainingCount -= peekedMessages.Count;
+                        
+                        // If we got fewer messages than requested in this batch, no more messages are available
+                        if (peekedMessages.Count < currentBatchSize)
+                        {
+                            break;
+                        }
+                        
+                        // Set up for next batch - start from the message after the last one
+                        var lastMessage = peekedMessages[peekedMessages.Count - 1];
+                        nextSequenceNumber = lastMessage.SequenceNumber + 1;
+                    }
+                    
+                    WriteToLogIf(traceEnabled, 
+                        $"Processed {allBrokeredMessages.Count} messages from subscription {subscriptionName} on topic {topicName}" +
+                        (fromDeadLetter ? " (Dead Letter)" : fromTransferDeadLetter ? " (Transfer Dead Letter)" : ""));
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error peeking and converting messages: {ex.Message}");
+                throw;
+            }
+
+            return allBrokeredMessages;
+        }
+
+        #endregion
+
+        #region Cleanup Methods
+
+        private void CleanupServiceBusClient()
+        {
+            try
+            {
+                serviceBusClient?.DisposeAsync().AsTask().Wait();
+                serviceBusClient = null;
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error cleaning up ServiceBusClient: {ex.Message}");
+            }
+        }
+
+        private void CleanupAdministrationClient()
+        {
+            try
+            {
+                // ServiceBusAdministrationClient doesn't have dispose method, just null it out
+                administrationClient = null;
+            }
+            catch (Exception ex)
+            {
+                WriteToLogIf(traceEnabled, $"Error cleaning up ServiceBusAdministrationClient: {ex.Message}");
+            }
         }
 
         #endregion

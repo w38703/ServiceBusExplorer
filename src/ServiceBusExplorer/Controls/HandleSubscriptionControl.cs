@@ -22,6 +22,7 @@
 #region Using Directives
 
 using Microsoft.ServiceBus.Messaging;
+using Azure.Messaging.ServiceBus;
 
 using ServiceBusExplorer.Forms;
 using ServiceBusExplorer.Helpers;
@@ -37,6 +38,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -230,27 +232,44 @@ namespace ServiceBusExplorer.Controls
 
         public void GetMessages()
         {
+            writeToLog("=== [TRACE] GetMessages() START ===");
             using (var receiveModeForm = new ReceiveModeForm(RetrieveMessagesFromSubscription, MainForm.SingletonMainForm.TopCount, serviceBusHelper.BrokeredMessageInspectors.Keys))
             {
+                writeToLog("[TRACE] ReceiveModeForm created, showing dialog");
                 if (receiveModeForm.ShowDialog() == DialogResult.OK)
                 {
+                    writeToLog($"[TRACE] User clicked OK - Peek: {receiveModeForm.Peek}, All: {receiveModeForm.All}, Count: {receiveModeForm.Count}");
+                    writeToLog($"[TRACE] FromSequenceNumber: {receiveModeForm.FromSequenceNumber}");
+                    
                     txtMessageText.Text = string.Empty;
                     messageCustomPropertyGrid.SelectedObject = null;
                     messagePropertyGrid.SelectedObject = null;
+                    
                     var messageInspector = !string.IsNullOrEmpty(receiveModeForm.Inspector) &&
                                            serviceBusHelper.BrokeredMessageInspectors.ContainsKey(receiveModeForm.Inspector) ?
                                            Activator.CreateInstance(serviceBusHelper.BrokeredMessageInspectors[receiveModeForm.Inspector]) as IBrokeredMessageInspector :
                                            null;
+                    writeToLog($"[TRACE] Message inspector created: {messageInspector?.GetType()?.Name ?? "null"}");
+                    
+                    writeToLog($"[TRACE] Topic partitioning enabled: {subscriptionWrapper.TopicDescription.EnablePartitioning}");
+                    
                     if (subscriptionWrapper.TopicDescription.EnablePartitioning)
                     {
-                        ReadMessagesOneAtTheTime(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
+                        writeToLog("[TRACE] Using modern SDK for partitioned topic");
+                        GetMessagesModernSdk(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
                     }
                     else
                     {
+                        writeToLog("[TRACE] Using legacy SDK for non-partitioned topic");
                         GetMessages(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
                     }
                 }
+                else
+                {
+                    writeToLog("[TRACE] User cancelled dialog");
+                }
             }
+            writeToLog("=== [TRACE] GetMessages() END ===");
         }
 
         public void GetDeadletterMessages()
@@ -270,7 +289,8 @@ namespace ServiceBusExplorer.Controls
                     null;
                 if (subscriptionWrapper.TopicDescription.EnablePartitioning)
                 {
-                    ReadDeadletterMessagesOneAtTheTime(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
+                    // Use modern SDK for partitioned topics as well
+                    GetDeadletterMessagesModernSdk(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
                 }
                 else
                 {
@@ -296,11 +316,12 @@ namespace ServiceBusExplorer.Controls
                     null;
                 if (subscriptionWrapper.TopicDescription.EnablePartitioning)
                 {
-                    ReadDeadletterMessagesOneAtTheTime(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
+                    // Use modern SDK for partitioned topics as well
+                    GetTransferDeadletterMessagesModernSdk(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
                 }
                 else
                 {
-                    GetDeadletterMessages(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
+                    GetTransferDeadletterMessages(receiveModeForm.Peek, receiveModeForm.All, receiveModeForm.Count, messageInspector, receiveModeForm.FromSequenceNumber);
                 }
             }
         }
@@ -398,6 +419,624 @@ namespace ServiceBusExplorer.Controls
             await MainForm.SingletonMainForm.RefreshSelectedEntity();
             Application.UseWaitCursor = false;
         }
+        #endregion
+
+        #region Modern SDK Support
+
+        /// <summary>
+        /// Converts cached modern SDK message properties to legacy BrokeredMessage for compatibility
+        /// </summary>
+        private static BrokeredMessage ConvertToBrokeredMessage(
+            string messageId, string sessionId, string replyTo, string to, string subject,
+            string correlationId, TimeSpan timeToLive, string partitionKey, string replyToSessionId,
+            Dictionary<string, object> applicationProperties, byte[] bodyBytes)
+        {
+            // Create a BrokeredMessage with the pre-cached body bytes
+            var bodyStream = new MemoryStream(bodyBytes);
+            
+            // Create a BrokeredMessage with the body using cached properties
+            var brokeredMessage = new BrokeredMessage(bodyStream)
+            {
+                // Use cached properties
+                MessageId = messageId,
+                SessionId = sessionId,
+                ReplyTo = replyTo,
+                To = to,
+                Label = subject, // Subject maps to Label in BrokeredMessage
+                CorrelationId = correlationId,
+                TimeToLive = timeToLive,
+                PartitionKey = partitionKey,
+                ReplyToSessionId = replyToSessionId
+            };
+
+            // Copy cached application properties
+            foreach (var prop in applicationProperties)
+            {
+                brokeredMessage.Properties[prop.Key] = prop.Value;
+            }
+
+            // Note: Some system properties like EnqueuedTimeUtc are read-only in BrokeredMessage
+            // The UI will handle displaying these from the original message data when needed
+
+            return brokeredMessage;
+        }
+
+        /// <summary>
+        /// Gets messages using the modern Azure.Messaging.ServiceBus SDK when EntraId authentication is used
+        /// </summary>
+        private async Task<List<BrokeredMessage>> GetMessagesModernSdkAsync(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber, bool fromDeadLetter = false, bool fromTransferDeadLetter = false)
+        {
+            writeToLog("=== [TRACE] GetMessagesModernSdkAsync START ===");
+            writeToLog($"[TRACE] Parameters - peek: {peek}, all: {all}, count: {count}, fromSequenceNumber: {fromSequenceNumber}");
+            writeToLog($"[TRACE] Dead letter flags - fromDeadLetter: {fromDeadLetter}, fromTransferDeadLetter: {fromTransferDeadLetter}");
+            writeToLog($"[TRACE] MessageInspector: {messageInspector?.GetType()?.Name ?? "null"}");
+            
+            var brokeredMessages = new List<BrokeredMessage>();
+            writeToLog($"[TRACE] Created empty brokeredMessages list");
+
+            try
+            {
+                List<ServiceBusReceivedMessage> receivedMessages = null;
+
+                if (peek)
+                {
+                    writeToLog("[TRACE] Peek mode - calling serviceBusHelper.PeekBrokeredMessagesAsync");
+                    
+                    // Use new direct conversion method that avoids batch collection issues
+                    brokeredMessages = await serviceBusHelper.PeekBrokeredMessagesAsync(
+                        subscriptionWrapper.SubscriptionDescription.TopicPath,
+                        subscriptionWrapper.SubscriptionDescription.Name,
+                        all ? MainForm.SingletonMainForm.TopCount : count,
+                        fromSequenceNumber,
+                        fromDeadLetter,
+                        fromTransferDeadLetter,
+                        messageInspector);
+
+                    writeToLog($"[TRACE] PeekBrokeredMessagesAsync returned {brokeredMessages?.Count ?? 0} messages");
+                    writeToLog(string.Format(MessagesPeekedFromTheSubscription, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
+                    
+                    // Messages are already converted, return them directly
+                    writeToLog("[TRACE] Returning peek results directly");
+                    return brokeredMessages;
+                }
+                else
+                {
+                    writeToLog("[TRACE] Receive mode - calling serviceBusHelper.ReceiveMessagesAsync");
+                    
+                    receivedMessages = await serviceBusHelper.ReceiveMessagesAsync(
+                        subscriptionWrapper.SubscriptionDescription.TopicPath,
+                        subscriptionWrapper.SubscriptionDescription.Name,
+                        all ? MainForm.SingletonMainForm.TopCount : count,
+                        TimeSpan.FromSeconds(10), // Fixed 10-second timeout per user requirement
+                        true, // receiveAndDelete = true for legacy compatibility
+                        fromDeadLetter,
+                        fromTransferDeadLetter);
+
+                    writeToLog($"[TRACE] ReceiveMessagesAsync returned {receivedMessages?.Count ?? 0} messages");
+                    writeToLog(string.Format(MessagesReceivedFromTheSubscription, receivedMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
+                }
+
+                writeToLog($"[TRACE] Starting conversion loop for {receivedMessages?.Count ?? 0} received messages");
+                
+                // Convert modern messages to legacy BrokeredMessage objects - process immediately
+                for (int i = 0; i < (receivedMessages?.Count ?? 0); i++)
+                {
+                    var message = receivedMessages[i];
+                    writeToLog($"[TRACE] Processing message {i + 1}/{receivedMessages.Count}");
+                    
+                    try
+                    {
+                        writeToLog($"[TRACE] Caching properties for message {i + 1}");
+                        
+                        // Cache ALL properties FIRST, before accessing body - this is critical!
+                        var sequenceNumber = message.SequenceNumber;
+                        var messageId = message.MessageId;
+                        var subject = message.Subject;
+                        var enqueuedTime = message.EnqueuedTime;
+                        var sessionId = message.SessionId;
+                        var replyTo = message.ReplyTo;
+                        var to = message.To;
+                        var correlationId = message.CorrelationId;
+                        var timeToLive = message.TimeToLive;
+                        var partitionKey = message.PartitionKey;
+                        var replyToSessionId = message.ReplyToSessionId;
+                        
+                        writeToLog($"[TRACE] Properties cached for message {i + 1} - SequenceNumber: {sequenceNumber}, MessageId: {messageId}");
+                        
+                        // Cache application properties
+                        var applicationProperties = new Dictionary<string, object>();
+                        foreach (var prop in message.ApplicationProperties)
+                        {
+                            applicationProperties[prop.Key] = prop.Value;
+                        }
+                        
+                        writeToLog($"[TRACE] Cached {applicationProperties.Count} application properties for message {i + 1}");
+                        
+                        // NOW access the body - this will corrupt the message object
+                        writeToLog($"[TRACE] Accessing body for message {i + 1}");
+                        var bodyBytes = message.Body.ToMemory().ToArray();
+                        var bodyString = System.Text.Encoding.UTF8.GetString(bodyBytes);
+                        
+                        writeToLog($"[TRACE] Body accessed for message {i + 1} - Size: {bodyBytes.Length} bytes");
+                        
+                        // Log using cached properties only
+                        writeToLog($"[MESSAGE DETAILS] SequenceNumber: {sequenceNumber}, MessageId: {messageId}, Subject: {subject}");
+                        writeToLog($"[MESSAGE CONTENT] Body: {bodyString}");
+                        writeToLog($"[MESSAGE PROPERTIES] EnqueuedTime: {enqueuedTime}, Size: {bodyBytes.Length} bytes");
+                        
+                        writeToLog($"[TRACE] Converting to BrokeredMessage for message {i + 1}");
+                        var brokeredMessage = ConvertToBrokeredMessage(messageId, sessionId, replyTo, to, subject, 
+                            correlationId, timeToLive, partitionKey, replyToSessionId, applicationProperties, bodyBytes);
+                        
+                        writeToLog($"[TRACE] ConvertToBrokeredMessage result: {(brokeredMessage != null ? "SUCCESS" : "NULL")}");
+                        
+                        if (messageInspector != null)
+                        {
+                            writeToLog($"[TRACE] Applying message inspector to message {i + 1}");
+                            brokeredMessage = messageInspector.AfterReceiveMessage(brokeredMessage);
+                            writeToLog($"[TRACE] Message inspector result: {(brokeredMessage != null ? "SUCCESS" : "NULL")}");
+                        }
+
+                        if (brokeredMessage != null)
+                        {
+                            writeToLog($"[BROKERED MESSAGE] Converted successfully - SequenceNumber: {brokeredMessage.SequenceNumber}");
+                            brokeredMessages.Add(brokeredMessage);
+                            writeToLog($"[TRACE] Added message {i + 1} to collection - Total: {brokeredMessages.Count}");
+                        }
+                        else
+                        {
+                            writeToLog($"[ERROR] Failed to convert message to BrokeredMessage - SequenceNumber: {sequenceNumber}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        writeToLog($"[ERROR] Exception processing message {i + 1}/{receivedMessages.Count}, Error: {ex.Message}");
+                        writeToLog($"[TRACE] Exception details: {ex.GetType().FullName}");
+                        writeToLog($"[TRACE] Stack trace: {ex.StackTrace}");
+                        // Continue with next message rather than failing the entire batch
+                        continue;
+                    }
+                }
+                
+                writeToLog($"[TRACE] Conversion loop completed - Total messages: {brokeredMessages.Count}");
+            }
+            catch (Exception ex)
+            {
+                writeToLog($"[TRACE] Exception in GetMessagesModernSdkAsync: {ex.Message}");
+                writeToLog($"[TRACE] Exception type: {ex.GetType().FullName}");
+                writeToLog($"[TRACE] Stack trace: {ex.StackTrace}");
+                writeToLog($"Error retrieving messages with modern SDK: {ex.Message}");
+                throw;
+            }
+
+            writeToLog($"[TRACE] Returning {brokeredMessages?.Count ?? 0} brokered messages");
+            writeToLog("=== [TRACE] GetMessagesModernSdkAsync END ===");
+            return brokeredMessages;
+        }
+
+        /// <summary>
+        /// Determines if we should use the modern SDK (for EntraId authentication)
+        /// </summary>
+        /// <summary>
+        /// Synchronous wrapper for the modern SDK async method
+        /// </summary>
+        private void GetMessagesModernSdk(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
+        {
+            writeToLog("=== [TRACE] GetMessagesModernSdk (NON-BLOCKING) START ===");
+            writeToLog($"[TRACE] Parameters - peek: {peek}, all: {all}, count: {count}, fromSequenceNumber: {fromSequenceNumber}");
+            writeToLog($"[TRACE] MessageInspector: {messageInspector?.GetType()?.Name ?? "null"}");
+            writeToLog("[FREEZE FIX] Switching to fire-and-forget async pattern to avoid UI blocking");
+
+            // Prevent overlapping retrievals
+            if (_messageRetrievalInProgress)
+            {
+                writeToLog("[FREEZE FIX] Retrieval already in progress - ignoring duplicate request");
+                return;
+            }
+
+            _messageRetrievalInProgress = true;
+            var startedAt = DateTime.UtcNow;
+            var uiContextHandleExists = IsHandleCreated;
+            writeToLog($"[TRACE] UI Handle created: {uiContextHandleExists}");
+
+            // Watchdog cancellation (10s hard cap per original requirement)
+            var cts = new CancellationTokenSource();
+            var token = cts.Token;
+            var watchdog = new System.Threading.Timer(_ =>
+            {
+                if (!_messageRetrievalCompleted)
+                {
+                    writeToLog($"[WATCHDOG] Retrieval exceeded 10s. Cancelling. Elapsed: {(DateTime.UtcNow-startedAt).TotalMilliseconds:F0} ms");
+                    try { cts.Cancel(); } catch { }
+                }
+            }, null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+
+            // Fire-and-forget task
+            Task.Run(async () =>
+            {
+                List<BrokeredMessage> brokeredMessages = null;
+                try
+                {
+                    writeToLog("[ASYNC] Starting GetMessagesModernSdkAsync (non-blocking)");
+                    brokeredMessages = await GetMessagesModernSdkAsync(peek, all, count, messageInspector, fromSequenceNumber)
+                        .ConfigureAwait(false);
+                    writeToLog($"[ASYNC] GetMessagesModernSdkAsync returned {brokeredMessages?.Count ?? 0} messages");
+                }
+                catch (OperationCanceledException oce)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        writeToLog($"[ASYNC] Retrieval cancelled by watchdog: {oce.Message}");
+                        brokeredMessages = new List<BrokeredMessage>();
+                    }
+                    else
+                    {
+                        writeToLog($"[ASYNC] OperationCanceledException (not watchdog): {oce.Message}");
+                        throw;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    writeToLog($"[ASYNC] Exception during retrieval: {ex.Message}");
+                    writeToLog($"[ASYNC] Exception type: {ex.GetType().FullName}");
+                    writeToLog($"[ASYNC] Stack trace: {ex.StackTrace}");
+                    brokeredMessages = brokeredMessages ?? new List<BrokeredMessage>();
+                    // Surface error on UI thread
+                    SafeUiInvoke(() => HandleException(ex));
+                }
+                finally
+                {
+                    _messageRetrievalCompleted = true;
+                    watchdog.Dispose();
+                    var elapsed = (DateTime.UtcNow - startedAt).TotalMilliseconds;
+                    writeToLog($"[ASYNC] Retrieval finished. Elapsed: {elapsed:F0} ms");
+                }
+
+                // Update UI (only if handle still valid)
+                SafeUiInvoke(() =>
+                {
+                    try
+                    {
+                        writeToLog("[ASYNC/UI] Invoking UpdateMessagesUI");
+                        UpdateMessagesUI(brokeredMessages, peek);
+                        writeToLog("[ASYNC/UI] UpdateMessagesUI done");
+                    }
+                    catch (Exception uiEx)
+                    {
+                        writeToLog($"[ASYNC/UI] Exception updating UI: {uiEx.Message}");
+                    }
+                    finally
+                    {
+                        _messageRetrievalInProgress = false;
+                        writeToLog("=== [TRACE] GetMessagesModernSdk (NON-BLOCKING) END ===");
+                    }
+                });
+            }, token);
+        }
+
+        // State flags for non-blocking retrieval
+        private bool _messageRetrievalInProgress = false;
+        private bool _messageRetrievalCompleted = false;
+
+        // Helper to safely marshal to UI thread
+        private void SafeUiInvoke(Action action)
+        {
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    if (InvokeRequired)
+                    {
+                        BeginInvoke(action);
+                    }
+                    else
+                    {
+                        action();
+                    }
+                }
+                else
+                {
+                    writeToLog("[SAFE UI INVOKE] Handle not created or disposed - skipping UI action");
+                }
+            }
+            catch (Exception ex)
+            {
+                writeToLog($"[SAFE UI INVOKE] Exception: {ex.Message}");
+            }
+        }
+
+        private void UpdateMessagesUI(List<BrokeredMessage> brokeredMessages, bool peek)
+        {
+            try
+            {
+                writeToLog($"[UI UPDATE] Starting UpdateMessagesUI with {brokeredMessages.Count} messages");
+                
+                mainTabControl.SuspendDrawing();
+                mainTabControl.SuspendLayout();
+                tabPageMessages.SuspendDrawing();
+                tabPageMessages.SuspendLayout();
+
+                Cursor.Current = Cursors.WaitCursor;
+
+                messageBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
+                {
+                    AllowEdit = false,
+                    AllowNew = false,
+                    AllowRemove = false
+                };
+                messagesBindingSource.DataSource = messageBindingList;
+                messagesDataGridView.DataSource = messagesBindingSource;
+                
+                writeToLog($"[UI UPDATE] Data source set with {messageBindingList.Count} messages");
+
+                messagesSplitContainer.SplitterDistance = messagesSplitContainer.Width -
+                                                          GrouperMessagePropertiesWith -
+                                                          messagesSplitContainer.SplitterWidth;
+                messageMainSplitContainer.SplitterDistance = messageMainSplitContainer.Size.Height / 2 - 8;
+
+                if (!peek)
+                {
+                    if (OnRefresh != null)
+                    {
+                        OnRefresh();
+                    }
+                }
+                
+                writeToLog($"[UI UPDATE] Checking if MessagesTabPage exists: {mainTabControl.TabPages[MessagesTabPage] != null}");
+                writeToLog($"[UI UPDATE] Total tab pages: {mainTabControl.TabPages.Count}");
+                
+                if (mainTabControl.TabPages[MessagesTabPage] == null)
+                {
+                    writeToLog("[UI UPDATE] Enabling MessagesTabPage");
+                    EnablePage(MessagesTabPage);
+                    writeToLog($"[UI UPDATE] After EnablePage - tab exists: {mainTabControl.TabPages[MessagesTabPage] != null}");
+                }
+                if (mainTabControl.TabPages[MessagesTabPage] != null)
+                {
+                    writeToLog($"[UI UPDATE] Selecting MessagesTabPage, current selected: {mainTabControl.SelectedTab?.Name}");
+                    mainTabControl.SelectTab(MessagesTabPage);
+                    writeToLog($"[UI UPDATE] After SelectTab - selected tab: {mainTabControl.SelectedTab?.Name}");
+                }
+                else
+                {
+                    writeToLog("[UI UPDATE] ERROR: MessagesTabPage still null after EnablePage");
+                }
+                
+                writeToLog("[UI UPDATE] UpdateMessagesUI completed successfully");
+            }
+            catch (Exception ex)
+            {
+                writeToLog($"[UI UPDATE] ERROR in UpdateMessagesUI: {ex.Message}");
+                writeToLog($"[UI UPDATE] Exception type: {ex.GetType().FullName}");
+                writeToLog($"[UI UPDATE] Stack trace: {ex.StackTrace}");
+            }
+            finally
+            {
+                mainTabControl.ResumeLayout();
+                mainTabControl.ResumeDrawing();
+                tabPageMessages.ResumeLayout();
+                tabPageMessages.ResumeDrawing();
+                Cursor.Current = Cursors.Default;
+                
+                // Force tab selection after UI is fully resumed
+                try
+                {
+                    if (mainTabControl.TabPages[MessagesTabPage] != null)
+                    {
+                        writeToLog("[UI UPDATE] Final attempt to select Messages tab");
+                        Application.DoEvents(); // Process pending UI events
+                        mainTabControl.SelectedTab = mainTabControl.TabPages[MessagesTabPage];
+                        mainTabControl.Refresh();
+                        writeToLog($"[UI UPDATE] Final selected tab: {mainTabControl.SelectedTab?.Name}");
+                    }
+                }
+                catch (Exception finalEx)
+                {
+                    writeToLog($"[UI UPDATE] Error in final tab selection: {finalEx.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Synchronous wrapper for the modern SDK async method for dead letter messages
+        /// </summary>
+        private void GetDeadletterMessagesModernSdk(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
+        {
+            try
+            {
+                mainTabControl.SuspendDrawing();
+                mainTabControl.SuspendLayout();
+                tabPageDeadletter.SuspendDrawing();
+                tabPageDeadletter.SuspendLayout();
+
+                Cursor.Current = Cursors.WaitCursor;
+
+                // Use Task.Run with 10-second timeout - if it takes longer, there's a code problem
+                var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var task = Task.Run(async () => 
+                {
+                    try
+                    {
+                        return await GetMessagesModernSdkAsync(peek, all, count, messageInspector, fromSequenceNumber, fromDeadLetter: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        writeToLog($"Exception in deadletter async operation: {ex.Message}");
+                        throw;
+                    }
+                }, cancellationTokenSource.Token);
+
+                List<BrokeredMessage> brokeredMessages;
+                
+                try
+                {
+                    if (task.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        brokeredMessages = task.Result;
+                    }
+                    else
+                    {
+                        writeToLog("Deadletter operation timed out after 10 seconds");
+                        throw new TimeoutException("Deadletter retrieval operation timed out");
+                    }
+                }
+                catch (AggregateException aggEx)
+                {
+                    var innerEx = aggEx.InnerException ?? aggEx;
+                    writeToLog($"Deadletter operation exception: {innerEx.Message}");
+                    throw innerEx;
+                }
+
+                deadletterBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
+                {
+                    AllowEdit = false,
+                    AllowNew = false,
+                    AllowRemove = false
+                };
+                deadletterBindingSource.DataSource = deadletterBindingList;
+                deadletterDataGridView.DataSource = deadletterBindingSource;
+
+                deadletterSplitContainer.SplitterDistance = deadletterSplitContainer.Width -
+                                                            GrouperMessagePropertiesWith -
+                                                            deadletterSplitContainer.SplitterWidth;
+                deadletterMainSplitContainer.SplitterDistance = deadletterMainSplitContainer.Size.Height / 2 - 8;
+
+                if (!peek)
+                {
+                    if (OnRefresh != null)
+                    {
+                        OnRefresh();
+                    }
+                }
+                if (mainTabControl.TabPages[DeadletterTabPage] == null)
+                {
+                    EnablePage(DeadletterTabPage);
+                }
+                if (mainTabControl.TabPages[DeadletterTabPage] != null)
+                {
+                    mainTabControl.SelectTab(DeadletterTabPage);
+                }
+            }
+            catch (TimeoutException)
+            {
+                writeToLog(string.Format(NoMessageReceivedFromTheDeadletterQueue,
+                                         MainForm.SingletonMainForm.ReceiveTimeout,
+                                         subscriptionWrapper.SubscriptionDescription.Name));
+            }
+            catch (Exception ex)
+            {
+                HandleException(ex);
+            }
+            finally
+            {
+                mainTabControl.ResumeLayout();
+                mainTabControl.ResumeDrawing();
+                tabPageDeadletter.ResumeLayout();
+                tabPageDeadletter.ResumeDrawing();
+                Cursor.Current = Cursors.Default;
+            }
+        }
+
+        /// <summary>
+        /// Synchronous wrapper for the modern SDK async method for transfer dead letter messages  
+        /// </summary>
+        private void GetTransferDeadletterMessagesModernSdk(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
+        {
+            try
+            {
+                mainTabControl.SuspendDrawing();
+                mainTabControl.SuspendLayout();
+                tabPageDeadletter.SuspendDrawing();
+                tabPageDeadletter.SuspendLayout();
+
+                Cursor.Current = Cursors.WaitCursor;
+
+                // Use Task.Run with 10-second timeout - if it takes longer, there's a code problem
+                var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var task = Task.Run(async () => 
+                {
+                    try
+                    {
+                        return await GetMessagesModernSdkAsync(peek, all, count, messageInspector, fromSequenceNumber, fromTransferDeadLetter: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        writeToLog($"Exception in transfer deadletter async operation: {ex.Message}");
+                        throw;
+                    }
+                }, cancellationTokenSource.Token);
+
+                List<BrokeredMessage> brokeredMessages;
+                
+                try
+                {
+                    if (task.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        brokeredMessages = task.Result;
+                    }
+                    else
+                    {
+                        writeToLog("Transfer deadletter operation timed out after 10 seconds");
+                        throw new TimeoutException("Transfer deadletter retrieval operation timed out");
+                    }
+                }
+                catch (AggregateException aggEx)
+                {
+                    var innerEx = aggEx.InnerException ?? aggEx;
+                    writeToLog($"Transfer deadletter operation exception: {innerEx.Message}");
+                    throw innerEx;
+                }
+
+                deadletterBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
+                {
+                    AllowEdit = false,
+                    AllowNew = false,
+                    AllowRemove = false
+                };
+                deadletterBindingSource.DataSource = deadletterBindingList;
+                deadletterDataGridView.DataSource = deadletterBindingSource;
+
+                deadletterSplitContainer.SplitterDistance = deadletterSplitContainer.Width -
+                                                            GrouperMessagePropertiesWith -
+                                                            deadletterSplitContainer.SplitterWidth;
+                deadletterMainSplitContainer.SplitterDistance = deadletterMainSplitContainer.Size.Height / 2 - 8;
+
+                if (!peek)
+                {
+                    if (OnRefresh != null)
+                    {
+                        OnRefresh();
+                    }
+                }
+                if (mainTabControl.TabPages[DeadletterTabPage] == null)
+                {
+                    EnablePage(DeadletterTabPage);
+                }
+                if (mainTabControl.TabPages[DeadletterTabPage] != null)
+                {
+                    mainTabControl.SelectTab(DeadletterTabPage);
+                }
+            }
+            catch (TimeoutException)
+            {
+                writeToLog(string.Format(NoMessageReceivedFromTheDeadletterQueue,
+                                         MainForm.SingletonMainForm.ReceiveTimeout,
+                                         subscriptionWrapper.SubscriptionDescription.Name));
+            }
+            catch (Exception ex)
+            {
+                HandleException(ex);
+            }
+            finally
+            {
+                mainTabControl.ResumeLayout();
+                mainTabControl.ResumeDrawing();
+                tabPageDeadletter.ResumeLayout();
+                tabPageDeadletter.ResumeDrawing();
+                Cursor.Current = Cursors.Default;
+            }
+        }
+
         #endregion
 
         #region Private Methods
@@ -848,484 +1487,46 @@ namespace ServiceBusExplorer.Controls
 
         private void GetMessages(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
         {
+            // Use only modern SDK - no legacy fallback
             try
             {
-                mainTabControl.SuspendDrawing();
-                mainTabControl.SuspendLayout();
-                tabPageMessages.SuspendDrawing();
-                tabPageMessages.SuspendLayout();
-
-                Cursor.Current = Cursors.WaitCursor;
-                var brokeredMessages = new List<BrokeredMessage>();
-                if (peek)
-                {
-                    var subscriptionClient = serviceBusHelper.MessagingFactory.CreateSubscriptionClient(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                        subscriptionWrapper.SubscriptionDescription.Name,
-                                                                                                        ReceiveMode.PeekLock);
-                    var totalRetrieved = 0;
-                    while (totalRetrieved < count)
-                    {
-                        IEnumerable<BrokeredMessage> messageEnumerable;
-
-                        if (totalRetrieved == 0 && fromSequenceNumber.HasValue)
-                        {
-                            messageEnumerable = subscriptionClient.PeekBatch(fromSequenceNumber.Value, count);
-                        }
-                        else
-                        {
-                            messageEnumerable = subscriptionClient.PeekBatch(count);
-                        }
-
-                        if (messageEnumerable == null)
-                        {
-                            break;
-                        }
-                        var messageArray = messageEnumerable as BrokeredMessage[] ?? messageEnumerable.ToArray();
-                        var partialList = messageInspector != null ?
-                                       messageArray.Select(b => messageInspector.AfterReceiveMessage(b)).ToList() :
-                                       new List<BrokeredMessage>(messageArray);
-                        brokeredMessages.AddRange(partialList);
-                        totalRetrieved += partialList.Count;
-                        if (partialList.Count == 0)
-                        {
-                            break;
-                        }
-                    }
-                    writeToLog(string.Format(MessagesPeekedFromTheSubscription, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                else
-                {
-                    MessageReceiver messageReceiver;
-                    if (subscriptionWrapper.SubscriptionDescription.RequiresSession)
-                    {
-                        var subscriptionClient = serviceBusHelper.MessagingFactory.CreateSubscriptionClient(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                            subscriptionWrapper.SubscriptionDescription.Name,
-                                                                                                            ReceiveMode.ReceiveAndDelete);
-                        messageReceiver = subscriptionClient.AcceptMessageSession(TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                    }
-                    else
-                    {
-                        messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatSubscriptionPath(
-                                                                                                  subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                  subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                                  ReceiveMode.ReceiveAndDelete);
-                    }
-                    var totalRetrieved = 0;
-                    int retrieved;
-                    do
-                    {
-                        var messages = messageReceiver.ReceiveBatch(all
-                            ? MainForm.SingletonMainForm.TopCount
-                            : count - totalRetrieved,
-                            TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                        var enumerable = messages as BrokeredMessage[] ?? messages.ToArray();
-                        retrieved = enumerable.Count();
-                        if (retrieved == 0)
-                        {
-                            continue;
-                        }
-                        totalRetrieved += retrieved;
-                        brokeredMessages.AddRange(messageInspector != null ? enumerable.Select(b => messageInspector.AfterReceiveMessage(b)) : enumerable);
-                    } while (retrieved > 0 && (all || count > totalRetrieved));
-                    writeToLog(string.Format(MessagesReceivedFromTheSubscription, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                messageBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
-                {
-                    AllowEdit = false,
-                    AllowNew = false,
-                    AllowRemove = false
-                };
-                messagesBindingSource.DataSource = messageBindingList;
-                messagesDataGridView.DataSource = messagesBindingSource;
-
-                messagesSplitContainer.SplitterDistance = messagesSplitContainer.Width -
-                                                          GrouperMessagePropertiesWith -
-                                                          messagesSplitContainer.SplitterWidth;
-                messageMainSplitContainer.SplitterDistance = messageMainSplitContainer.Size.Height / 2 - 8;
-
-                if (!peek)
-                {
-                    if (OnRefresh != null)
-                    {
-                        OnRefresh();
-                    }
-                }
-                if (mainTabControl.TabPages[MessagesTabPage] == null)
-                {
-                    EnablePage(MessagesTabPage);
-                }
-                if (mainTabControl.TabPages[MessagesTabPage] != null)
-                {
-                    mainTabControl.SelectTab(MessagesTabPage);
-                }
-            }
-            catch (TimeoutException)
-            {
-                writeToLog(string.Format(NoMessageReceivedFromTheSubscription,
-                                         MainForm.SingletonMainForm.ReceiveTimeout,
-                                         subscriptionWrapper.SubscriptionDescription.Name));
-            }
-            catch (NotSupportedException)
-            {
-                ReadMessagesOneAtTheTime(peek, all, count, messageInspector, fromSequenceNumber);
+                writeToLog("Using modern SDK for message retrieval...");
+                GetMessagesModernSdk(peek, all, count, messageInspector, fromSequenceNumber);
             }
             catch (Exception ex)
             {
+                writeToLog($"Modern SDK error: {ex.Message}");
                 HandleException(ex);
-            }
-            finally
-            {
-                mainTabControl.ResumeLayout();
-                mainTabControl.ResumeDrawing();
-                tabPageMessages.ResumeLayout();
-                tabPageMessages.ResumeDrawing();
-                Cursor.Current = Cursors.Default;
-            }
-        }
-
-        private void ReadMessagesOneAtTheTime(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
-        {
-            try
-            {
-                var brokeredMessages = new List<BrokeredMessage>();
-                if (peek)
-                {
-                    var subscriptionClient = serviceBusHelper.MessagingFactory.CreateSubscriptionClient(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                 subscriptionWrapper.SubscriptionDescription.Name,
-                                                                                                 ReceiveMode.PeekLock);
-                    for (var i = 0; i < count; i++)
-                    {
-                        BrokeredMessage message;
-
-                        if (i == 0 && fromSequenceNumber.HasValue)
-                        {
-                            message = subscriptionClient.Peek(fromSequenceNumber.Value);
-                        }
-                        else
-                        {
-                            message = subscriptionClient.Peek();
-                        }
-
-                        if (message != null)
-                        {
-                            if (messageInspector != null)
-                            {
-                                message = messageInspector.AfterReceiveMessage(message);
-                            }
-                            brokeredMessages.Add(message);
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-                    writeToLog(string.Format(MessagesPeekedFromTheSubscription, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                else
-                {
-                    MessageReceiver messageReceiver;
-                    if (subscriptionWrapper.SubscriptionDescription.RequiresSession)
-                    {
-                        var subscriptionClient = serviceBusHelper.MessagingFactory.CreateSubscriptionClient(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                           subscriptionWrapper.SubscriptionDescription.Name,
-                                                                                           ReceiveMode.ReceiveAndDelete);
-                        messageReceiver = subscriptionClient.AcceptMessageSession(TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                    }
-                    else
-                    {
-                        messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatSubscriptionPath(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                                                            subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                                  ReceiveMode.ReceiveAndDelete);
-                    }
-
-                    var totalRetrieved = 0;
-                    int retrieved;
-                    do
-                    {
-                        var message = messageReceiver.Receive(TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                        retrieved = message != null ? 1 : 0;
-                        if (retrieved == 0)
-                        {
-                            continue;
-                        }
-                        totalRetrieved += retrieved;
-                        brokeredMessages.Add(messageInspector != null ? messageInspector.AfterReceiveMessage(message) : message);
-                    }
-                    while (retrieved > 0 && (all || count > totalRetrieved));
-                    writeToLog(string.Format(MessagesReceivedFromTheSubscription, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                messageBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
-                {
-                    AllowEdit = false,
-                    AllowNew = false,
-                    AllowRemove = false
-                };
-                messagesBindingSource.DataSource = messageBindingList;
-                messagesDataGridView.DataSource = messagesBindingSource;
-
-                messagesSplitContainer.SplitterDistance = messagesSplitContainer.Width -
-                                                          GrouperMessagePropertiesWith -
-                                                          messagesSplitContainer.SplitterWidth;
-                messageMainSplitContainer.SplitterDistance = messageMainSplitContainer.Size.Height / 2 - 8;
-
-                if (!peek)
-                {
-                    if (OnRefresh != null)
-                    {
-                        OnRefresh();
-                    }
-                }
-                if (mainTabControl.TabPages[MessagesTabPage] == null)
-                {
-                    EnablePage(MessagesTabPage);
-                }
-                if (mainTabControl.TabPages[MessagesTabPage] != null)
-                {
-                    mainTabControl.SelectTab(MessagesTabPage);
-                }
-            }
-            catch (TimeoutException)
-            {
-                writeToLog(string.Format(NoMessageReceivedFromTheSubscription,
-                                         MainForm.SingletonMainForm.ReceiveTimeout,
-                                         subscriptionWrapper.SubscriptionDescription.Name));
-            }
-            catch (Exception e)
-            {
-                HandleException(e);
             }
         }
 
         private void GetDeadletterMessages(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
         {
+            // Use only modern SDK - no legacy fallback
             try
             {
-                mainTabControl.SuspendDrawing();
-                mainTabControl.SuspendLayout();
-                tabPageDeadletter.SuspendDrawing();
-                tabPageDeadletter.SuspendLayout();
-
-                Cursor.Current = Cursors.WaitCursor;
-                var brokeredMessages = new List<BrokeredMessage>();
-
-                if (peek)
-                {
-                    var messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatDeadLetterPath(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                                              subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                              ReceiveMode.PeekLock);
-                    var totalRetrieved = 0;
-                    var retrieved = 0;
-
-                    do
-                    {
-                        IEnumerable<BrokeredMessage> messages;
-
-                        if (retrieved == 0 && fromSequenceNumber.HasValue)
-                        {
-                            messages = messageReceiver.PeekBatch(fromSequenceNumber.Value, all ?
-                                MainForm.SingletonMainForm.TopCount :
-                                count - totalRetrieved);
-                        }
-                        else
-                        {
-                            messages = messageReceiver.PeekBatch(all ?
-                                MainForm.SingletonMainForm.TopCount :
-                                count - totalRetrieved);
-                        }
-
-                        var enumerable = messages as BrokeredMessage[] ?? messages.ToArray();
-                        retrieved = enumerable.Count();
-                        if (retrieved == 0)
-                        {
-                            continue;
-                        }
-                        totalRetrieved += retrieved;
-                        brokeredMessages.AddRange(messageInspector != null ? enumerable.Select(b => messageInspector.AfterReceiveMessage(b)) : enumerable);
-                    }
-                    while (retrieved > 0 && (all || count > totalRetrieved));
-                    writeToLog(string.Format(MessagesPeekedFromTheDeadletterQueue, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                else
-                {
-                    var messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatDeadLetterPath(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                                              subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                              ReceiveMode.ReceiveAndDelete);
-                    var totalRetrieved = 0;
-                    int retrieved;
-                    do
-                    {
-                        var messages = messageReceiver.ReceiveBatch(all ?
-                                                                    MainForm.SingletonMainForm.TopCount :
-                                                                    count - totalRetrieved,
-                                                                    TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                        var enumerable = messages as BrokeredMessage[] ?? messages.ToArray();
-                        retrieved = enumerable.Count();
-                        if (retrieved == 0)
-                        {
-                            continue;
-                        }
-                        totalRetrieved += retrieved;
-                        brokeredMessages.AddRange(messageInspector != null ? enumerable.Select(b => messageInspector.AfterReceiveMessage(b)) : enumerable);
-                    }
-                    while (retrieved > 0 && (all || count > totalRetrieved));
-                    writeToLog(string.Format(MessagesReceivedFromTheDeadletterQueue, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-
-                deadletterBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
-                {
-                    AllowEdit = false,
-                    AllowNew = false,
-                    AllowRemove = true
-                };
-
-                deadletterBindingSource.DataSource = deadletterBindingList;
-                deadletterDataGridView.DataSource = deadletterBindingSource;
-
-                deadletterSplitContainer.SplitterDistance = deadletterSplitContainer.Width -
-                                                          GrouperMessagePropertiesWith -
-                                                          deadletterSplitContainer.SplitterWidth;
-                deadletterMainSplitContainer.SplitterDistance = deadletterMainSplitContainer.Size.Height / 2 - 8;
-
-                if (!peek)
-                {
-                    if (OnRefresh != null)
-                    {
-                        OnRefresh();
-                    }
-                }
-                if (mainTabControl.TabPages[DeadletterTabPage] == null)
-                {
-                    EnablePage(DeadletterTabPage);
-                }
-                if (mainTabControl.TabPages[DeadletterTabPage] != null)
-                {
-                    mainTabControl.SelectTab(DeadletterTabPage);
-                }
-            }
-            catch (TimeoutException)
-            {
-                writeToLog(string.Format(NoMessageReceivedFromTheDeadletterQueue,
-                                         MainForm.SingletonMainForm.ReceiveTimeout,
-                                         subscriptionWrapper.SubscriptionDescription.Name));
-            }
-            catch (NotSupportedException)
-            {
-                ReadDeadletterMessagesOneAtTheTime(peek, all, count, messageInspector, fromSequenceNumber);
+                writeToLog("Using modern SDK for deadletter message retrieval...");
+                GetDeadletterMessagesModernSdk(peek, all, count, messageInspector, fromSequenceNumber);
             }
             catch (Exception ex)
             {
+                writeToLog($"Modern SDK error: {ex.Message}");
                 HandleException(ex);
-            }
-            finally
-            {
-                mainTabControl.ResumeLayout();
-                mainTabControl.ResumeDrawing();
-                tabPageDeadletter.ResumeLayout();
-                tabPageDeadletter.ResumeDrawing();
-                Cursor.Current = Cursors.Default;
             }
         }
 
-        private void ReadDeadletterMessagesOneAtTheTime(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
+        private void GetTransferDeadletterMessages(bool peek, bool all, int count, IBrokeredMessageInspector messageInspector, long? fromSequenceNumber)
         {
+            // Use only modern SDK - no legacy fallback
             try
             {
-                var brokeredMessages = new List<BrokeredMessage>();
-
-                if (peek)
-                {
-                    var messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatDeadLetterPath(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                                              subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                                  ReceiveMode.PeekLock);
-
-                    for (var i = 0; i < count; i++)
-                    {
-                        BrokeredMessage message;
-
-                        if (i == 0 && fromSequenceNumber.HasValue)
-                        {
-                            message = messageReceiver.Peek(fromSequenceNumber.Value);
-                        }
-                        else
-                        {
-                            message = messageReceiver.Peek();
-                        }
-
-                        if (message != null)
-                        {
-                            if (messageInspector != null)
-                            {
-                                message = messageInspector.AfterReceiveMessage(message);
-                            }
-                            brokeredMessages.Add(message);
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-                    writeToLog(string.Format(MessagesPeekedFromTheDeadletterQueue, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                else
-                {
-                    var messageReceiver = serviceBusHelper.MessagingFactory.CreateMessageReceiver(SubscriptionClient.FormatDeadLetterPath(subscriptionWrapper.SubscriptionDescription.TopicPath,
-                                                                                                                              subscriptionWrapper.SubscriptionDescription.Name),
-                                                                                                  ReceiveMode.ReceiveAndDelete);
-                    var totalRetrieved = 0;
-                    int retrieved;
-                    do
-                    {
-                        var message = messageReceiver.Receive(TimeSpan.FromSeconds(MainForm.SingletonMainForm.ReceiveTimeout));
-                        retrieved = message != null ? 1 : 0;
-                        if (retrieved == 0)
-                        {
-                            continue;
-                        }
-                        totalRetrieved += retrieved;
-                        brokeredMessages.Add(messageInspector != null ? messageInspector.AfterReceiveMessage(message) : message);
-                    }
-                    while (retrieved > 0 && (all || count > totalRetrieved));
-                    writeToLog(string.Format(MessagesReceivedFromTheDeadletterQueue, brokeredMessages.Count, subscriptionWrapper.SubscriptionDescription.Name));
-                }
-                deadletterBindingList = new SortableBindingList<BrokeredMessage>(brokeredMessages)
-                {
-                    AllowEdit = false,
-                    AllowNew = false,
-                    AllowRemove = true
-                };
-                deadletterBindingSource.DataSource = deadletterBindingList;
-                deadletterDataGridView.DataSource = deadletterBindingSource;
-
-                deadletterSplitContainer.SplitterDistance = deadletterSplitContainer.Width -
-                                                          GrouperMessagePropertiesWith -
-                                                          deadletterSplitContainer.SplitterWidth;
-                deadletterMainSplitContainer.SplitterDistance = deadletterMainSplitContainer.Size.Height / 2 - 8;
-
-                if (!peek)
-                {
-                    if (OnRefresh != null)
-                    {
-                        OnRefresh();
-                    }
-                }
-                if (mainTabControl.TabPages[DeadletterTabPage] == null)
-                {
-                    EnablePage(DeadletterTabPage);
-                }
-                if (mainTabControl.TabPages[DeadletterTabPage] != null)
-                {
-                    mainTabControl.SelectTab(DeadletterTabPage);
-                }
+                writeToLog("Using modern SDK for transfer deadletter message retrieval...");
+                GetTransferDeadletterMessagesModernSdk(peek, all, count, messageInspector, fromSequenceNumber);
             }
-            catch (TimeoutException)
+            catch (Exception ex)
             {
-                writeToLog(string.Format(NoMessageReceivedFromTheDeadletterQueue,
-                                         MainForm.SingletonMainForm.ReceiveTimeout,
-                                         subscriptionWrapper.SubscriptionDescription.Name));
-            }
-            catch (Exception e)
-            {
-                HandleException(e);
+                writeToLog($"Modern SDK error: {ex.Message}");
+                HandleException(ex);
             }
         }
 

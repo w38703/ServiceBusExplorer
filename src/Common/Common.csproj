@@ -20,7 +20,12 @@
   <ItemGroup>
 
     <PackageReference Include="Microsoft.Azure.NotificationHubs" Version="1.0.9" />
-
+    <!-- Modern Azure Service Bus packages for Entra ID support -->
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.19.0" />
+    <PackageReference Include="Azure.Identity" Version="1.13.2" />
+    <PackageReference Include="Azure.ResourceManager" Version="1.13.0" />
+    <PackageReference Include="Azure.ResourceManager.ServiceBus" Version="1.1.0" />
+    <!-- Keep legacy package for backward compatibility during migration -->
     <PackageReference Include="WindowsAzure.ServiceBus" Version="7.0.1" />
   </ItemGroup>
   <ItemGroup>

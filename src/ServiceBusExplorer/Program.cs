@@ -108,10 +108,16 @@ namespace ServiceBusExplorer
                 }
 
                 MainForm.StaticWriteToLog(string.Format(CultureInfo.CurrentCulture, ExceptionFormat, message));
+                MainForm.StaticWriteToLog($"[Exception] Type: {ex.GetType().FullName}");
+                MainForm.StaticWriteToLog($"[Exception] Source: {ex.Source}");
+                MainForm.StaticWriteToLog($"[Exception] TargetSite: {ex.TargetSite?.ToString()}");
+                MainForm.StaticWriteToLog($"[Exception] Stack Trace:\n{ex.StackTrace}");
 
                 if (ex.InnerException != null && !string.IsNullOrWhiteSpace(ex.InnerException.Message))
                 {
                     MainForm.StaticWriteToLog(string.Format(CultureInfo.CurrentCulture, InnerExceptionFormat, ex.InnerException.Message));
+                    MainForm.StaticWriteToLog($"[InnerException] Type: {ex.InnerException.GetType().FullName}");
+                    MainForm.StaticWriteToLog($"[InnerException] Stack Trace:\n{ex.InnerException.StackTrace}");
                 }
             }
         }

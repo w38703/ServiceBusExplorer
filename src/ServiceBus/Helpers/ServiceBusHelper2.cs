@@ -19,6 +19,7 @@
 //=======================================================================================
 #endregion
 
+using System;
 using System.Threading.Tasks;
 
 using Azure.Messaging.ServiceBus;
@@ -68,6 +69,16 @@ namespace ServiceBusExplorer.ServiceBus.Helpers
         /// <returns>An Azure.Messaging.ServiceBus.ServiceBusClient</returns>
         public ServiceBusClient CreateServiceBusClient()
         {
+            // Check if this is an Entra ID connection string format
+            if (!string.IsNullOrEmpty(ConnectionString) && ConnectionString.Contains("EntraId=true"))
+            {
+                throw new InvalidOperationException(
+                    "ServiceBusHelper2 does not support Entra ID authentication. " +
+                    "The connection string contains 'EntraId=true' which indicates modern authentication is required, " +
+                    "but this helper class only supports SAS (connection string) authentication. " +
+                    "This operation cannot be completed in Entra ID mode.");
+            }
+            
             return new ServiceBusClient(
                 ConnectionString,
                 new ServiceBusClientOptions { TransportType = this.TransportType });
@@ -75,6 +86,15 @@ namespace ServiceBusExplorer.ServiceBus.Helpers
 
         public async Task<bool> IsPremiumNamespace()
         {
+            // Check if this is an Entra ID connection string format
+            if (!string.IsNullOrEmpty(ConnectionString) && ConnectionString.Contains("EntraId=true"))
+            {
+                throw new InvalidOperationException(
+                    "ServiceBusHelper2 does not support Entra ID authentication for IsPremiumNamespace operation. " +
+                    "The connection string contains 'EntraId=true' which indicates modern authentication is required, " +
+                    "but this helper class only supports SAS (connection string) authentication.");
+            }
+            
             var administrationClient = new ServiceBusAdministrationClient(ConnectionString);
             NamespaceProperties namespaceProperties = await administrationClient.GetNamespacePropertiesAsync().ConfigureAwait(false);
 

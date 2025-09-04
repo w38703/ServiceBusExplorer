@@ -44,7 +44,8 @@ namespace ServiceBusExplorer.Helpers
         private const string ActionCannotBeNull = "Action argument cannot be null.";
         private const string FuncCannotBeNull = "Func argument cannot be null.";
         private const string RetryingMethod = "Exception: {0}. Method {1}: retry {2} of {3}.";
-        private const string CaughtGenericException = "Exception type was: {0}.";
+    private const string CaughtGenericException = "Exception type was: {0}.";
+    private const string StackTraceLabel = "StackTrace: {0}";
         private const int DefaultRetryCount = 10;
         private const int DefaultRetryTimeout = 100;
         #endregion
@@ -117,6 +118,10 @@ namespace ServiceBusExplorer.Helpers
                                                  retryCount - numRetries + 1,
                                                  retryCount));
                     writeToLog(string.Format(CaughtGenericException, ex.GetType()));
+                    if (ex.StackTrace != null)
+                    {
+                        writeToLog(string.Format(StackTraceLabel, ex.StackTrace));
+                    }
                     Thread.Sleep(retryTimeout);
                 }
             } while (numRetries-- > 0);
@@ -185,6 +190,10 @@ namespace ServiceBusExplorer.Helpers
                                                  retryCount - numRetries + 1,
                                                  retryCount));
                     writeToLog(string.Format(CaughtGenericException, ex.GetType()));
+                    if (ex.StackTrace != null)
+                    {
+                        writeToLog(string.Format(StackTraceLabel, ex.StackTrace));
+                    }
                     
                     await Task.Delay(retryTimeout);
                 }

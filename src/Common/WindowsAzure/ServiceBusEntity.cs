@@ -3,6 +3,7 @@ using Microsoft.ServiceBus.Messaging;
 using ServiceBusExplorer.Enums;
 using ServiceBusExplorer.Helpers;
 using ServiceBusExplorer.Utilities.Helpers;
+using Azure.Messaging.ServiceBus.Administration;
 
 namespace ServiceBusExplorer.WindowsAzure
 {
@@ -30,6 +31,13 @@ namespace ServiceBusExplorer.WindowsAzure
             ns = GetNamespace();
         }
 
+        protected ServiceBusEntity(ServiceBusNamespace serviceBusNamespace, ServiceBusAdministrationClient administrationClient)
+        {
+            this.ServiceBusNamespace = serviceBusNamespace;
+            this.AdministrationClient = administrationClient;
+            ns = GetNamespace();
+        }
+
         public string Scheme { get; set; } = DefaultScheme;
 
         public WriteToLogDelegate WriteToLog { get; set; } = (message, async) => { };
@@ -41,6 +49,8 @@ namespace ServiceBusExplorer.WindowsAzure
         protected ServiceBusNamespace ServiceBusNamespace { get; }
 
         protected NamespaceManager NamespaceManager { get; }
+
+        protected ServiceBusAdministrationClient AdministrationClient { get; }
 
         protected string Namespace { get { return ns; } }
 
@@ -77,6 +87,20 @@ namespace ServiceBusExplorer.WindowsAzure
         {
             string uri;
             var connectionStringType = ServiceBusNamespace.ConnectionStringType;
+            
+            // For modern client, use the ServiceBusNamespace URI
+            if (AdministrationClient != null)
+            {
+                uri = ServiceBusNamespace.Uri;
+                return connectionStringType == ServiceBusNamespaceType.Cloud ||
+                      (!string.IsNullOrWhiteSpace(uri) &&
+                       (uri.Contains(CloudServiceBusPostfix) ||
+                        uri.Contains(TestServiceBusPostFix) ||
+                        uri.Contains(GermanyServiceBusPostfix) ||
+                        uri.Contains(ChinaServiceBusPostfix)));
+            }
+            
+            // For legacy client, use NamespaceManager Address
             var namespaceUri = NamespaceManager.Address;
             return connectionStringType == ServiceBusNamespaceType.Cloud ||
                   (namespaceUri != null &&
@@ -89,6 +113,14 @@ namespace ServiceBusExplorer.WindowsAzure
 
         private string GetNamespace()
         {
+            // For modern client, extract namespace from ServiceBusNamespace URI
+            if (AdministrationClient != null)
+            {
+                var uri = new System.Uri(ServiceBusNamespace.Uri);
+                return IsCloudNamespace() ? uri.Host.Split('.')[0] : uri.Segments[uri.Segments.Length - 1];
+            }
+            
+            // For legacy client, extract from NamespaceManager Address
             var namespaceUri = NamespaceManager.Address;
             return IsCloudNamespace() ? namespaceUri.Host.Split('.')[0] : namespaceUri.Segments[namespaceUri.Segments.Length - 1];
         }

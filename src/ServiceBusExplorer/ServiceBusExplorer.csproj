@@ -70,9 +70,10 @@
 	<PropertyGroup>
 		<AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
 		<GeneratePackageOnBuild>false</GeneratePackageOnBuild>
-		<PackageIcon>NewServiceBusExplorerLogo.jpg</PackageIcon>
+		<PackageIcon>NewServiceBusExplorerLogo.ico</PackageIcon>
 		<RepositoryUrl>https://github.com/paolosalvatori/ServiceBusExplorer</RepositoryUrl>
 		<PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+		<RepositoryType>git</RepositoryType>
 	</PropertyGroup>
 	<ItemGroup>
 		<Reference Include="FastColoredTextBox">
@@ -552,6 +553,12 @@
 		<PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
 		<PackageReference Include="System.Resources.Extensions" Version="8.0.0" />
+		<!-- Modern Azure Service Bus packages for Entra ID support -->
+		<PackageReference Include="Azure.Messaging.ServiceBus" Version="7.19.0" />
+		<PackageReference Include="Azure.Identity" Version="1.13.2" />
+		<PackageReference Include="Azure.ResourceManager" Version="1.13.0" />
+		<PackageReference Include="Azure.ResourceManager.ServiceBus" Version="1.1.0" />
+		<!-- Keep legacy package for backward compatibility during migration -->
 		<PackageReference Include="WindowsAzure.ServiceBus" Version="7.0.1" />
 	</ItemGroup>
 	<ItemGroup>

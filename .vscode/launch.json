@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ServiceBusExplorer Debug",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/ServiceBusExplorer/bin/Debug/ServiceBusExplorer.exe",
+      "cwd": "${workspaceFolder}/src/ServiceBusExplorer",
+      "console": "internalConsole",
+      "stopAtEntry": false,
+      "justMyCode": true
+    },
+    {
+      "name": "Attach to Running ServiceBusExplorer",
+      "type": "coreclr",
+      "request": "attach",
+      "processName": "ServiceBusExplorer"
+    }
+  ]
+}

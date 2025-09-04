@@ -156,7 +156,17 @@ namespace ServiceBusExplorer.Controls
             
             if (!serviceBusHelper2.ConnectionStringContainsEntityPath())
             {
-                this.premiumNamespace = serviceBusHelper2.IsPremiumNamespace().GetAwaiter().GetResult();
+                try
+                {
+                    this.premiumNamespace = serviceBusHelper2.IsPremiumNamespace().GetAwaiter().GetResult();
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("does not support Entra ID"))
+                {
+                    // In Entra ID mode, we can't determine if it's premium namespace using ServiceBusHelper2
+                    // Default to false (standard namespace) for now
+                    writeToLog?.Invoke($"HandleTopicControl: Cannot determine premium namespace in Entra ID mode, defaulting to standard: {ex.Message}");
+                    this.premiumNamespace = false;
+                }
             }
             
             this.topicDescription = topicDescription;

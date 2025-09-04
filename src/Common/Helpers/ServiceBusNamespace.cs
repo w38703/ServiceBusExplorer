@@ -30,6 +30,8 @@ using System.Globalization;
 using System.Linq;
 using System.Collections.Generic;
 using ServiceBusExplorer.Utilities.Helpers;
+using Azure.Core;
+using Azure.Identity;
 
 #endregion
 
@@ -40,6 +42,21 @@ namespace ServiceBusExplorer.Helpers
         Custom,
         Cloud,
         OnPremises
+    }
+
+    /// <summary>
+    /// Authentication method for Service Bus namespace connection
+    /// </summary>
+    public enum ServiceBusNamespaceAuthenticationType
+    {
+        /// <summary>
+        /// Shared Access Key (SAS) authentication using connection string with key
+        /// </summary>
+        SharedAccessKey,
+        /// <summary>
+        /// Microsoft Entra ID (Azure AD) authentication using token credential
+        /// </summary>
+        EntraId
     }
 
     /// <summary>
@@ -82,6 +99,12 @@ namespace ServiceBusExplorer.Helpers
         const string ConnectionStringWindowsPassword = "windowspassword";
         const string ConnectionStringTransportType = "transporttype";
         const string ConnectionStringEntityPath = "entitypath";
+        
+        // Entra ID authentication parameters
+        const string ConnectionStringEntraId = "entraid";
+        const string ConnectionStringTenantId = "tenantid";
+        const string ConnectionStringSubscriptionId = "subscriptionid";
+        const string ConnectionStringResourceGroup = "resourcegroup";
 
         #endregion
 
@@ -91,6 +114,8 @@ namespace ServiceBusExplorer.Helpers
         //***************************
         public const string SasConnectionStringFormat = "Endpoint={0};SharedAccessKeyName={1};SharedAccessKey={2};TransportType={3}";
         public const string SasConnectionStringEntityPathFormat = "Endpoint={0};SharedAccessKeyName={1};SharedAccessKey={2};TransportType={3};EntityPath={4}";
+        public const string EntraIdConnectionStringFormat = "EntraId=true;TenantId={0};Endpoint={1};SubscriptionId={2};ResourceGroup={3};TransportType={4}";
+        public const string EntraIdConnectionStringEntityPathFormat = "EntraId=true;TenantId={0};Endpoint={1};SubscriptionId={2};ResourceGroup={3};TransportType={4};EntityPath={5}";
         #endregion
 
         #region Public Constructors
@@ -216,6 +241,63 @@ namespace ServiceBusExplorer.Helpers
             TransportType = transportType;
             UserCreated = isUserCreated;
         }
+
+        /// <summary>
+        /// Initializes a new instance of the ServiceBusNamespace class for Entra ID authentication.
+        /// </summary>
+        /// <param name="namespaceName">The name of the Service Bus namespace</param>
+        /// <param name="endpoint">The Service Bus namespace endpoint</param>
+        /// <param name="tokenCredential">The token credential for authentication</param>
+        /// <param name="tenantId">Optional Azure AD tenant ID</param>
+        /// <param name="subscriptionId">Azure subscription ID containing the namespace</param>
+        /// <param name="resourceGroup">Azure resource group containing the namespace</param>
+        /// <param name="transportType">The transport type to use</param>
+        /// <param name="isUserCreated">Whether this is a user-created connection</param>
+        public ServiceBusNamespace(
+            string namespaceName,
+            string endpoint,
+            TokenCredential tokenCredential,
+            string tenantId = null,
+            string subscriptionId = null,
+            string resourceGroup = null,
+            TransportType transportType = TransportType.NetMessaging,
+            bool isUserCreated = true)
+        {
+            ConnectionStringType = ServiceBusNamespaceType.Cloud;
+            AuthenticationType = ServiceBusNamespaceAuthenticationType.EntraId;
+            Namespace = namespaceName;
+            Uri = endpoint;
+            TokenCredential = tokenCredential;
+            TenantId = tenantId;
+            SubscriptionId = subscriptionId;
+            ResourceGroupName = resourceGroup;
+            TransportType = transportType;
+            UserCreated = isUserCreated;
+            
+            // Create a connection string format for Entra ID that can be stored
+            // Note: We don't store the actual credential, just the configuration
+            ConnectionString = $"EntraId:TenantId={tenantId ?? "default"};Endpoint={endpoint};SubscriptionId={subscriptionId};ResourceGroup={resourceGroup}";
+            
+            // Use the proper format constants for consistency
+            if (string.IsNullOrWhiteSpace(subscriptionId) && string.IsNullOrWhiteSpace(resourceGroup))
+            {
+                ConnectionString = string.Format(EntraIdConnectionStringFormat,
+                    tenantId ?? "default",
+                    endpoint,
+                    subscriptionId ?? "default",
+                    resourceGroup ?? "default",
+                    transportType);
+            }
+            else
+            {
+                ConnectionString = string.Format(EntraIdConnectionStringFormat,
+                    tenantId ?? "default",
+                    endpoint,
+                    subscriptionId ?? "default",
+                    resourceGroup ?? "default",
+                    transportType);
+            }
+        }
         #endregion
 
         #region Public methods
@@ -239,6 +321,13 @@ namespace ServiceBusExplorer.Helpers
                 toLower.Contains(ConnectionStringSharedAccessKey))
             {
                 return GetServiceBusNamespaceUsingSAS(key, connectionString, staticWriteToLog, 
+                    isUserCreated, parameters);
+            }
+
+            if (toLower.Contains(ConnectionStringEntraId) &&
+                toLower.Contains(ConnectionStringEndpoint))
+            {
+                return GetServiceBusNamespaceUsingEntraId(key, connectionString, staticWriteToLog, 
                     isUserCreated, parameters);
             }
 
@@ -310,6 +399,49 @@ namespace ServiceBusExplorer.Helpers
             string key, string value, WriteToLogDelegate staticWriteToLog)
         {
             configuration.AddEntryToDictionarySection(ServiceBusNamespaces, key, value);
+        }
+
+        /// <summary>
+        /// Creates an Entra ID ServiceBusNamespace from ServiceBusNamespaceInfo
+        /// </summary>
+        public static ServiceBusNamespace CreateEntraIdServiceBusNamespace(
+            string key,
+            ServiceBusNamespaceInfo namespaceInfo,
+            TokenCredential tokenCredential,
+            TransportType transportType = TransportType.NetMessaging)
+        {
+            var serviceBusNamespace = new ServiceBusNamespace(
+                namespaceName: namespaceInfo.Name,
+                endpoint: namespaceInfo.Endpoint,
+                tokenCredential: tokenCredential,
+                tenantId: null, // Can be extracted from credential if needed
+                subscriptionId: namespaceInfo.SubscriptionId,
+                resourceGroup: namespaceInfo.ResourceGroup,
+                transportType: transportType,
+                isUserCreated: true);
+
+            return serviceBusNamespace;
+        }
+
+        /// <summary>
+        /// Saves an Entra ID connection configuration
+        /// </summary>
+        public static void SaveEntraIdConnection(
+            TwoFilesConfiguration configuration,
+            string connectionName,
+            ServiceBusNamespaceInfo namespaceInfo,
+            string tenantId = null,
+            TransportType transportType = TransportType.NetMessaging,
+            WriteToLogDelegate staticWriteToLog = null)
+        {
+            var connectionString = string.Format(EntraIdConnectionStringFormat,
+                tenantId ?? "default",
+                namespaceInfo.Endpoint,
+                namespaceInfo.SubscriptionId ?? "default",
+                namespaceInfo.ResourceGroup ?? "default",
+                transportType);
+
+            SaveConnectionString(configuration, connectionName, connectionString, staticWriteToLog);
         }
         #endregion
 
@@ -407,6 +539,32 @@ namespace ServiceBusExplorer.Helpers
         /// Gets or sets the EntityPath
         /// </summary>
         public string EntityPath { get; set; }
+
+        /// <summary>
+        /// Gets or sets the authentication type for this namespace
+        /// </summary>
+        public ServiceBusNamespaceAuthenticationType AuthenticationType { get; set; } = ServiceBusNamespaceAuthenticationType.SharedAccessKey;
+
+        /// <summary>
+        /// Gets or sets the Azure AD Tenant ID (optional)
+        /// </summary>
+        public string TenantId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the TokenCredential for Azure Identity authentication
+        /// Note: This is not persisted and must be recreated on each session
+        /// </summary>
+        public TokenCredential TokenCredential { get; set; }
+
+        /// <summary>
+        /// Gets or sets the Azure Subscription ID containing the namespace
+        /// </summary>
+        public string SubscriptionId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the Azure Resource Group containing the namespace
+        /// </summary>
+        public string ResourceGroupName { get; set; }
         #endregion
 
         #region Private Methods
@@ -576,6 +734,103 @@ namespace ServiceBusExplorer.Helpers
             }
 
             return uri.Host.Split('.')[0];
+        }
+
+        static ServiceBusNamespace GetServiceBusNamespaceUsingEntraId(string key, string connectionString,
+            WriteToLogDelegate staticWriteToLog, bool isUserCreated, Dictionary<string, string> parameters)
+        {
+            if (!parameters.ContainsKey(ConnectionStringEndpoint) ||
+                string.IsNullOrWhiteSpace(parameters[ConnectionStringEndpoint]))
+            {
+                staticWriteToLog(string.Format(CultureInfo.CurrentCulture, 
+                    ServiceBusNamespaceEndpointIsNullOrEmpty, key));
+                return null;
+            }
+
+            var endpoint = parameters[ConnectionStringEndpoint];
+
+            // Automatically prefix with sb:// if not present
+            if (!endpoint.ToLower().StartsWith("sb://") && !endpoint.ToLower().StartsWith("https://"))
+            {
+                staticWriteToLog(string.Format(CultureInfo.CurrentCulture, 
+                    ServiceBusNamespaceEndpointPrefixedWithSb, key));
+                endpoint = "sb://" + endpoint;
+            }
+
+            string ns = GetNamespaceNameFromEndpoint(endpoint, staticWriteToLog, key);
+
+            var tenantId = parameters.ContainsKey(ConnectionStringTenantId) ?
+                          parameters[ConnectionStringTenantId] :
+                          null;
+
+            var subscriptionId = parameters.ContainsKey(ConnectionStringSubscriptionId) ?
+                                parameters[ConnectionStringSubscriptionId] :
+                                null;
+
+            var resourceGroup = parameters.ContainsKey(ConnectionStringResourceGroup) ?
+                               parameters[ConnectionStringResourceGroup] :
+                               null;
+
+            var settings = new MessagingFactorySettings();
+            var transportType = settings.TransportType;
+
+            if (parameters.ContainsKey(ConnectionStringTransportType))
+            {
+                Enum.TryParse(parameters[ConnectionStringTransportType], true, out transportType);
+            }
+
+            string entityPath = string.Empty;
+            if (parameters.ContainsKey(ConnectionStringEntityPath))
+            {
+                entityPath = parameters[ConnectionStringEntityPath];
+            }
+
+            // Create TokenCredential for Entra ID authentication
+            TokenCredential tokenCredential = null;
+            try
+            {
+                // Create InteractiveBrowserCredential for Entra ID authentication
+                var options = new InteractiveBrowserCredentialOptions
+                {
+                    TokenCachePersistenceOptions = new TokenCachePersistenceOptions
+                    {
+                        Name = "ServiceBusExplorer"
+                    }
+                };
+                if (!string.IsNullOrWhiteSpace(tenantId) && tenantId != "default")
+                {
+                    options.TenantId = tenantId;
+                }
+                tokenCredential = new InteractiveBrowserCredential(options);
+                
+                staticWriteToLog($"Created TokenCredential for Entra ID authentication with tenant: {tenantId ?? "default"}");
+            }
+            catch (Exception ex)
+            {
+                staticWriteToLog($"Error creating TokenCredential: {ex.Message}");
+                throw new InvalidOperationException($"Failed to create TokenCredential for Entra ID authentication: {ex.Message}", ex);
+            }
+
+            // Create the ServiceBusNamespace for Entra ID authentication
+            var serviceBusNamespace = new ServiceBusNamespace(
+                namespaceName: ns,
+                endpoint: endpoint,
+                tokenCredential: tokenCredential,
+                tenantId: tenantId,
+                subscriptionId: subscriptionId,
+                resourceGroup: resourceGroup,
+                transportType: transportType,
+                isUserCreated: isUserCreated);
+
+            // Override the connection string to match the original format
+            serviceBusNamespace.ConnectionString = connectionString;
+
+            if (!string.IsNullOrWhiteSpace(entityPath))
+            {
+                serviceBusNamespace.EntityPath = entityPath;
+            }
+
+            return serviceBusNamespace;
         }
 
         #endregion

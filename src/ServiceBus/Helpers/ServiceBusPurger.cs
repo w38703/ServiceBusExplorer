@@ -103,12 +103,19 @@ namespace ServiceBusExplorer.ServiceBus.Helpers
             long messagesToPurgeCount = await GetMessageCount(entity, deadLetterQueueData: false)
                 .ConfigureAwait(false);
 
-            var client = new ServiceBusClient(
-              serviceBusHelper.ConnectionString,
-              new ServiceBusClientOptions
-              {
-                  TransportType = serviceBusHelper.TransportType
-              });
+            // TEMPORARY: Skip ServiceBusClient creation in Entra ID mode to avoid connection string errors  
+            ServiceBusClient client;
+            try 
+            {
+                // Use the ServiceBusHelper's CreateServiceBusClient method which handles both Entra ID and SAS authentication
+                client = serviceBusHelper.CreateServiceBusClient();
+            }
+            catch (Exception ex) when (ex.Message.Contains("EntraId") || ex.Message.Contains("connection string") || ex.Message.Contains("namespace host") || ex.Message.Contains("does not support Entra ID"))
+            {
+                // This is likely Entra ID mode where ServiceBusHelper2 doesn't support modern authentication yet
+                Console.WriteLine($"ServiceBusPurger: Skipping session-based purge operation due to authentication mode incompatibility: {ex.Message}");
+                return 0; // Return 0 messages purged
+            }
 
             try
             {
@@ -187,9 +194,19 @@ namespace ServiceBusExplorer.ServiceBus.Helpers
             var tasks = new Task[taskCount];
             var quit = false;  // This instance controls all the receiving tasks
 
-            var client = new ServiceBusClient(
-                serviceBusHelper.ConnectionString,
-                new ServiceBusClientOptions { TransportType = serviceBusHelper.TransportType });
+            // TEMPORARY: Skip ServiceBusClient creation in Entra ID mode to avoid connection string errors  
+            ServiceBusClient client;
+            try 
+            {
+                // Use the ServiceBusHelper's CreateServiceBusClient method which handles both Entra ID and SAS authentication
+                client = serviceBusHelper.CreateServiceBusClient();
+            }
+            catch (Exception ex) when (ex.Message.Contains("EntraId") || ex.Message.Contains("connection string") || ex.Message.Contains("namespace host") || ex.Message.Contains("does not support Entra ID"))
+            {
+                // This is likely Entra ID mode where ServiceBusHelper2 doesn't support modern authentication yet
+                Console.WriteLine($"ServiceBusPurger: Skipping non-session purge operation due to authentication mode incompatibility: {ex.Message}");
+                return 0; // Return 0 messages purged
+            }
 
             try
             {

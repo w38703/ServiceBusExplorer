@@ -97,6 +97,15 @@ namespace ServiceBusExplorer.Forms
             this.lblIssuerName = new System.Windows.Forms.Label();
             this.lblNamespace = new System.Windows.Forms.Label();
             this.lblEntityPath = new System.Windows.Forms.Label();
+            this.rbSasAuthentication = new System.Windows.Forms.RadioButton();
+            this.rbEntraIdAuthentication = new System.Windows.Forms.RadioButton();
+            this.lblAuthenticationType = new System.Windows.Forms.Label();
+            this.txtTenantId = new System.Windows.Forms.TextBox();
+            this.lblTenantId = new System.Windows.Forms.Label();
+            this.btnDiscoverNamespaces = new System.Windows.Forms.Button();
+            this.cboDiscoveredNamespaces = new System.Windows.Forms.ComboBox();
+            this.lblDiscoveredNamespaces = new System.Windows.Forms.Label();
+            this.progressBarDiscovery = new System.Windows.Forms.ProgressBar();
             this.grouperServiceBusNamespaces = new ServiceBusExplorer.Controls.Grouper();
             this.cboServiceBusNamespace = new System.Windows.Forms.ComboBox();
             ((System.ComponentModel.ISupportInitialize)(this.logoPictureBox)).BeginInit();
@@ -114,7 +123,7 @@ namespace ServiceBusExplorer.Forms
             this.btnOk.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnOk.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnOk.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnOk.Location = new System.Drawing.Point(616, 443);
+            this.btnOk.Location = new System.Drawing.Point(616, 463);
             this.btnOk.Name = "btnOk";
             this.btnOk.Size = new System.Drawing.Size(72, 24);
             this.btnOk.TabIndex = 7;
@@ -132,7 +141,7 @@ namespace ServiceBusExplorer.Forms
             this.btnCancel.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnCancel.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnCancel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnCancel.Location = new System.Drawing.Point(696, 443);
+            this.btnCancel.Location = new System.Drawing.Point(696, 463);
             this.btnCancel.Name = "btnCancel";
             this.btnCancel.Size = new System.Drawing.Size(72, 24);
             this.btnCancel.TabIndex = 8;
@@ -313,7 +322,7 @@ namespace ServiceBusExplorer.Forms
             this.txtIssuerSecret.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtIssuerSecret.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.txtIssuerSecret.Location = new System.Drawing.Point(16, 240);
+            this.txtIssuerSecret.Location = new System.Drawing.Point(16, 264);
             this.txtIssuerSecret.Name = "txtIssuerSecret";
             this.txtIssuerSecret.PasswordChar = '*';
             this.txtIssuerSecret.Size = new System.Drawing.Size(336, 20);
@@ -326,7 +335,7 @@ namespace ServiceBusExplorer.Forms
             this.txtIssuerName.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtIssuerName.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.txtIssuerName.Location = new System.Drawing.Point(16, 192);
+            this.txtIssuerName.Location = new System.Drawing.Point(16, 224);
             this.txtIssuerName.Name = "txtIssuerName";
             this.txtIssuerName.Size = new System.Drawing.Size(336, 20);
             this.txtIssuerName.TabIndex = 7;
@@ -350,7 +359,7 @@ namespace ServiceBusExplorer.Forms
             this.txtEntityPath.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtEntityPath.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.txtEntityPath.Location = new System.Drawing.Point(16, 144);
+            this.txtEntityPath.Location = new System.Drawing.Point(16, 184);
             this.txtEntityPath.Name = "txtEntityPath";
             this.txtEntityPath.Size = new System.Drawing.Size(336, 20);
             this.txtEntityPath.TabIndex = 5;
@@ -376,7 +385,7 @@ namespace ServiceBusExplorer.Forms
             this.btnSave.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnSave.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnSave.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnSave.Location = new System.Drawing.Point(536, 443);
+            this.btnSave.Location = new System.Drawing.Point(536, 463);
             this.btnSave.Name = "btnSave";
             this.btnSave.Size = new System.Drawing.Size(72, 24);
             this.btnSave.TabIndex = 6;
@@ -395,7 +404,7 @@ namespace ServiceBusExplorer.Forms
             this.btnRename.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnRename.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnRename.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnRename.Location = new System.Drawing.Point(16, 443);
+            this.btnRename.Location = new System.Drawing.Point(16, 463);
             this.btnRename.Name = "btnRename";
             this.btnRename.Size = new System.Drawing.Size(72, 24);
             this.btnRename.TabIndex = 4;
@@ -412,7 +421,7 @@ namespace ServiceBusExplorer.Forms
             this.btnDelete.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnDelete.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.btnDelete.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnDelete.Location = new System.Drawing.Point(94, 443);
+            this.btnDelete.Location = new System.Drawing.Point(94, 463);
             this.btnDelete.Name = "btnDelete";
             this.btnDelete.Size = new System.Drawing.Size(72, 24);
             this.btnDelete.TabIndex = 5;
@@ -554,6 +563,15 @@ namespace ServiceBusExplorer.Forms
             this.grouperServiceBusNamespaceSettings.BackgroundGradientMode = ServiceBusExplorer.Controls.Grouper.GroupBoxGradientMode.None;
             this.grouperServiceBusNamespaceSettings.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
             this.grouperServiceBusNamespaceSettings.BorderThickness = 1F;
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.progressBarDiscovery);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.lblDiscoveredNamespaces);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.cboDiscoveredNamespaces);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.btnDiscoverNamespaces);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.lblTenantId);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.txtTenantId);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.lblAuthenticationType);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.rbEntraIdAuthentication);
+            this.grouperServiceBusNamespaceSettings.Controls.Add(this.rbSasAuthentication);
             this.grouperServiceBusNamespaceSettings.Controls.Add(this.useAmqpWebSocketsCheckBox);
             this.grouperServiceBusNamespaceSettings.Controls.Add(this.lblNewSdkTransportType);
             this.grouperServiceBusNamespaceSettings.Controls.Add(this.cboTransportType);
@@ -591,7 +609,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.useAmqpWebSocketsCheckBox.AutoSize = true;
             this.useAmqpWebSocketsCheckBox.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.useAmqpWebSocketsCheckBox.Location = new System.Drawing.Point(337, 384);
+            this.useAmqpWebSocketsCheckBox.Location = new System.Drawing.Point(337, 424);
             this.useAmqpWebSocketsCheckBox.Name = "useAmqpWebSocketsCheckBox";
             this.useAmqpWebSocketsCheckBox.Size = new System.Drawing.Size(15, 14);
             this.useAmqpWebSocketsCheckBox.TabIndex = 15;
@@ -601,7 +619,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblNewSdkTransportType.AutoSize = true;
             this.lblNewSdkTransportType.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblNewSdkTransportType.Location = new System.Drawing.Point(16, 368);
+            this.lblNewSdkTransportType.Location = new System.Drawing.Point(16, 408);
             this.lblNewSdkTransportType.Name = "lblNewSdkTransportType";
             this.lblNewSdkTransportType.Size = new System.Drawing.Size(346, 13);
             this.lblNewSdkTransportType.TabIndex = 14;
@@ -612,7 +630,7 @@ namespace ServiceBusExplorer.Forms
             this.cboTransportType.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.cboTransportType.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.cboTransportType.FormattingEnabled = true;
-            this.cboTransportType.Location = new System.Drawing.Point(16, 336);
+            this.cboTransportType.Location = new System.Drawing.Point(16, 376);
             this.cboTransportType.Name = "cboTransportType";
             this.cboTransportType.Size = new System.Drawing.Size(336, 21);
             this.cboTransportType.TabIndex = 13;
@@ -622,7 +640,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblTransportType.AutoSize = true;
             this.lblTransportType.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblTransportType.Location = new System.Drawing.Point(16, 320);
+            this.lblTransportType.Location = new System.Drawing.Point(16, 360);
             this.lblTransportType.Name = "lblTransportType";
             this.lblTransportType.Size = new System.Drawing.Size(82, 13);
             this.lblTransportType.TabIndex = 12;
@@ -633,7 +651,7 @@ namespace ServiceBusExplorer.Forms
             this.cboConnectivityMode.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.cboConnectivityMode.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.cboConnectivityMode.FormattingEnabled = true;
-            this.cboConnectivityMode.Location = new System.Drawing.Point(16, 288);
+            this.cboConnectivityMode.Location = new System.Drawing.Point(16, 336);
             this.cboConnectivityMode.Name = "cboConnectivityMode";
             this.cboConnectivityMode.Size = new System.Drawing.Size(336, 21);
             this.cboConnectivityMode.TabIndex = 11;
@@ -642,7 +660,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblConnectivityMode.AutoSize = true;
             this.lblConnectivityMode.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblConnectivityMode.Location = new System.Drawing.Point(16, 272);
+            this.lblConnectivityMode.Location = new System.Drawing.Point(16, 320);
             this.lblConnectivityMode.Name = "lblConnectivityMode";
             this.lblConnectivityMode.Size = new System.Drawing.Size(98, 13);
             this.lblConnectivityMode.TabIndex = 10;
@@ -674,7 +692,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblIssuerSecret.AutoSize = true;
             this.lblIssuerSecret.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblIssuerSecret.Location = new System.Drawing.Point(16, 224);
+            this.lblIssuerSecret.Location = new System.Drawing.Point(16, 248);
             this.lblIssuerSecret.Name = "lblIssuerSecret";
             this.lblIssuerSecret.Size = new System.Drawing.Size(103, 13);
             this.lblIssuerSecret.TabIndex = 8;
@@ -684,7 +702,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblIssuerName.AutoSize = true;
             this.lblIssuerName.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblIssuerName.Location = new System.Drawing.Point(16, 176);
+            this.lblIssuerName.Location = new System.Drawing.Point(16, 208);
             this.lblIssuerName.Name = "lblIssuerName";
             this.lblIssuerName.Size = new System.Drawing.Size(134, 13);
             this.lblIssuerName.TabIndex = 6;
@@ -704,7 +722,7 @@ namespace ServiceBusExplorer.Forms
             // 
             this.lblEntityPath.AutoSize = true;
             this.lblEntityPath.ForeColor = System.Drawing.SystemColors.ControlText;
-            this.lblEntityPath.Location = new System.Drawing.Point(16, 128);
+            this.lblEntityPath.Location = new System.Drawing.Point(16, 168);
             this.lblEntityPath.Name = "lblEntityPath";
             this.lblEntityPath.Size = new System.Drawing.Size(61, 13);
             this.lblEntityPath.TabIndex = 4;
@@ -749,12 +767,118 @@ namespace ServiceBusExplorer.Forms
             this.cboServiceBusNamespace.TabIndex = 0;
             this.cboServiceBusNamespace.SelectedIndexChanged += new System.EventHandler(this.cboServiceBusNamespace_SelectedIndexChanged);
             // 
+            // rbSasAuthentication
+            // 
+            this.rbSasAuthentication.AutoSize = true;
+            this.rbSasAuthentication.Checked = true;
+            this.rbSasAuthentication.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.rbSasAuthentication.Location = new System.Drawing.Point(16, 144);
+            this.rbSasAuthentication.Name = "rbSasAuthentication";
+            this.rbSasAuthentication.Size = new System.Drawing.Size(141, 17);
+            this.rbSasAuthentication.TabIndex = 3;
+            this.rbSasAuthentication.TabStop = true;
+            this.rbSasAuthentication.Text = "SAS Key Authentication";
+            this.rbSasAuthentication.UseVisualStyleBackColor = true;
+            this.rbSasAuthentication.CheckedChanged += new System.EventHandler(this.rbSasAuthentication_CheckedChanged);
+            // 
+            // rbEntraIdAuthentication
+            // 
+            this.rbEntraIdAuthentication.AutoSize = true;
+            this.rbEntraIdAuthentication.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.rbEntraIdAuthentication.Location = new System.Drawing.Point(180, 144);
+            this.rbEntraIdAuthentication.Name = "rbEntraIdAuthentication";
+            this.rbEntraIdAuthentication.Size = new System.Drawing.Size(147, 17);
+            this.rbEntraIdAuthentication.TabIndex = 4;
+            this.rbEntraIdAuthentication.Text = "Entra ID Authentication";
+            this.rbEntraIdAuthentication.UseVisualStyleBackColor = true;
+            this.rbEntraIdAuthentication.CheckedChanged += new System.EventHandler(this.rbEntraIdAuthentication_CheckedChanged);
+            // 
+            // lblAuthenticationType
+            // 
+            this.lblAuthenticationType.AutoSize = true;
+            this.lblAuthenticationType.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.lblAuthenticationType.Location = new System.Drawing.Point(16, 128);
+            this.lblAuthenticationType.Name = "lblAuthenticationType";
+            this.lblAuthenticationType.Size = new System.Drawing.Size(109, 13);
+            this.lblAuthenticationType.TabIndex = 16;
+            this.lblAuthenticationType.Text = "Authentication Type:";
+            // 
+            // txtTenantId
+            // 
+            this.txtTenantId.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.txtTenantId.Location = new System.Drawing.Point(16, 196);
+            this.txtTenantId.Name = "txtTenantId";
+            this.txtTenantId.Size = new System.Drawing.Size(336, 20);
+            this.txtTenantId.TabIndex = 5;
+            this.txtTenantId.Visible = false;
+            // 
+            // lblTenantId
+            // 
+            this.lblTenantId.AutoSize = true;
+            this.lblTenantId.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.lblTenantId.Location = new System.Drawing.Point(16, 180);
+            this.lblTenantId.Name = "lblTenantId";
+            this.lblTenantId.Size = new System.Drawing.Size(147, 13);
+            this.lblTenantId.TabIndex = 17;
+            this.lblTenantId.Text = "Tenant ID (leave empty for discovery):";
+            this.lblTenantId.Visible = false;
+            // 
+            // btnDiscoverNamespaces
+            // 
+            this.btnDiscoverNamespaces.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(215)))), ((int)(((byte)(228)))), ((int)(((byte)(242)))));
+            this.btnDiscoverNamespaces.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
+            this.btnDiscoverNamespaces.FlatAppearance.MouseDownBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
+            this.btnDiscoverNamespaces.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(153)))), ((int)(((byte)(180)))), ((int)(((byte)(209)))));
+            this.btnDiscoverNamespaces.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnDiscoverNamespaces.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.btnDiscoverNamespaces.Location = new System.Drawing.Point(16, 224);
+            this.btnDiscoverNamespaces.Name = "btnDiscoverNamespaces";
+            this.btnDiscoverNamespaces.Size = new System.Drawing.Size(120, 24);
+            this.btnDiscoverNamespaces.TabIndex = 6;
+            this.btnDiscoverNamespaces.Text = "Discover Namespaces";
+            this.btnDiscoverNamespaces.UseVisualStyleBackColor = false;
+            this.btnDiscoverNamespaces.Visible = false;
+            this.btnDiscoverNamespaces.Click += new System.EventHandler(this.btnDiscoverNamespaces_Click);
+            // 
+            // cboDiscoveredNamespaces
+            // 
+            this.cboDiscoveredNamespaces.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cboDiscoveredNamespaces.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.cboDiscoveredNamespaces.FormattingEnabled = true;
+            this.cboDiscoveredNamespaces.Location = new System.Drawing.Point(16, 272);
+            this.cboDiscoveredNamespaces.Name = "cboDiscoveredNamespaces";
+            this.cboDiscoveredNamespaces.Size = new System.Drawing.Size(336, 21);
+            this.cboDiscoveredNamespaces.TabIndex = 7;
+            this.cboDiscoveredNamespaces.Visible = false;
+            this.cboDiscoveredNamespaces.SelectedIndexChanged += new System.EventHandler(this.cboDiscoveredNamespaces_SelectedIndexChanged);
+            // 
+            // lblDiscoveredNamespaces
+            // 
+            this.lblDiscoveredNamespaces.AutoSize = true;
+            this.lblDiscoveredNamespaces.ForeColor = System.Drawing.SystemColors.ControlText;
+            this.lblDiscoveredNamespaces.Location = new System.Drawing.Point(16, 256);
+            this.lblDiscoveredNamespaces.Name = "lblDiscoveredNamespaces";
+            this.lblDiscoveredNamespaces.Size = new System.Drawing.Size(127, 13);
+            this.lblDiscoveredNamespaces.TabIndex = 18;
+            this.lblDiscoveredNamespaces.Text = "Discovered Namespaces:";
+            this.lblDiscoveredNamespaces.Visible = false;
+            // 
+            // progressBarDiscovery
+            // 
+            this.progressBarDiscovery.Location = new System.Drawing.Point(144, 224);
+            this.progressBarDiscovery.MarqueeAnimationSpeed = 30;
+            this.progressBarDiscovery.Name = "progressBarDiscovery";
+            this.progressBarDiscovery.Size = new System.Drawing.Size(208, 24);
+            this.progressBarDiscovery.Style = System.Windows.Forms.ProgressBarStyle.Marquee;
+            this.progressBarDiscovery.TabIndex = 19;
+            this.progressBarDiscovery.Visible = false;
+            // 
             // ConnectForm
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(215)))), ((int)(((byte)(228)))), ((int)(((byte)(242)))));
-            this.ClientSize = new System.Drawing.Size(784, 477);
+            this.ClientSize = new System.Drawing.Size(784, 497);
             this.Controls.Add(this.grouperConfigFileUse);
             this.Controls.Add(this.btnDelete);
             this.Controls.Add(this.btnRename);
@@ -831,5 +955,14 @@ namespace ServiceBusExplorer.Forms
         private System.Windows.Forms.Label lblConfigFileUse;
         private System.Windows.Forms.Label lblNewSdkTransportType;
         private System.Windows.Forms.CheckBox useAmqpWebSocketsCheckBox;
+        private System.Windows.Forms.RadioButton rbSasAuthentication;
+        private System.Windows.Forms.RadioButton rbEntraIdAuthentication;
+        private System.Windows.Forms.Label lblAuthenticationType;
+        private System.Windows.Forms.TextBox txtTenantId;
+        private System.Windows.Forms.Label lblTenantId;
+        private System.Windows.Forms.Button btnDiscoverNamespaces;
+        private System.Windows.Forms.ComboBox cboDiscoveredNamespaces;
+        private System.Windows.Forms.Label lblDiscoveredNamespaces;
+        private System.Windows.Forms.ProgressBar progressBarDiscovery;
     }
 }

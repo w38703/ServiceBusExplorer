@@ -28,10 +28,14 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using ServiceBusExplorer.Helpers;
 using Microsoft.ServiceBus;
 using Microsoft.ServiceBus.Messaging;
+using Azure.Core;
+using Azure.Identity;
+using ServiceBusConnectionStringBuilder = Microsoft.ServiceBus.ServiceBusConnectionStringBuilder;
 
 #endregion
 
@@ -83,6 +87,12 @@ namespace ServiceBusExplorer.Forms
         // Messages
         //***************************
         private const string ConnectionStringCannotBeNull = "The connection string cannot be null.";
+        private const string DiscoveringNamespaces = "Discovering namespaces...";
+        private const string SignInAndDiscover = "Sign In & Discover Namespaces";
+        private const string DiscoveryComplete = "Discovery complete. Found {0} namespaces.";
+        private const string DiscoveryFailed = "Namespace discovery failed: {0}";
+        private const string EntraIdAuthentication = "Microsoft Entra ID";
+        private const string SasAuthentication = "Shared Access Key (SAS)";
 
         #endregion
 
@@ -91,6 +101,10 @@ namespace ServiceBusExplorer.Forms
         private readonly ServiceBusHelper serviceBusHelper;
         private readonly ConfigFileUse configFileUse;
         private bool ignoreSelectedIndexChange;
+        // Entra ID related fields
+        private TokenCredential currentCredential;
+        private List<ServiceBusNamespaceInfo> discoveredNamespaces;
+        private bool isDiscoveryInProgress;
 
         #endregion
 
@@ -263,26 +277,64 @@ namespace ServiceBusExplorer.Forms
                 TransportType = (TransportType)cboTransportType.SelectedItem;
                 EntityPath = txtEntityPath.Text;
 
-
-                SharedAccessKeyName = txtIssuerName.Text;
-                SharedAccessKey = txtIssuerSecret.Text;
-
-                if (string.IsNullOrEmpty(EntityPath))
+                // Handle Entra ID authentication
+                if (rbEntraIdAuthentication.Checked)
                 {
-                    ConnectionString = string.Format(ServiceBusNamespace.SasConnectionStringFormat,
-                        Uri,
-                        SharedAccessKeyName,
-                        SharedAccessKey,
-                        TransportType);
+                    // Build Entra ID connection string
+                    var tenantId = string.IsNullOrWhiteSpace(txtTenantId.Text) ? "default" : txtTenantId.Text.Trim();
+                    var subscriptionId = "default"; // Default value, could be extracted from discovered namespace
+                    var resourceGroup = "default";  // Default value, could be extracted from discovered namespace
+                    
+                    // If we have a discovered namespace selected, use its details
+                    if (cboDiscoveredNamespaces.SelectedItem is ServiceBusNamespaceInfo selectedNamespace)
+                    {
+                        subscriptionId = selectedNamespace.SubscriptionId ?? "default";
+                        resourceGroup = selectedNamespace.ResourceGroup ?? "default";
+                    }
+
+                    if (string.IsNullOrEmpty(EntityPath))
+                    {
+                        ConnectionString = string.Format(ServiceBusNamespace.EntraIdConnectionStringFormat,
+                            tenantId,
+                            Uri,
+                            subscriptionId,
+                            resourceGroup,
+                            TransportType);
+                    }
+                    else
+                    {
+                        ConnectionString = string.Format(ServiceBusNamespace.EntraIdConnectionStringEntityPathFormat,
+                            tenantId,
+                            Uri,
+                            subscriptionId,
+                            resourceGroup,
+                            TransportType,
+                            EntityPath);
+                    }
                 }
                 else
                 {
-                    ConnectionString = string.Format(ServiceBusNamespace.SasConnectionStringEntityPathFormat,
-                        Uri,
-                        SharedAccessKeyName,
-                        SharedAccessKey,
-                        TransportType,
-                        EntityPath);
+                    // Handle SAS authentication (existing logic)
+                    SharedAccessKeyName = txtIssuerName.Text;
+                    SharedAccessKey = txtIssuerSecret.Text;
+
+                    if (string.IsNullOrEmpty(EntityPath))
+                    {
+                        ConnectionString = string.Format(ServiceBusNamespace.SasConnectionStringFormat,
+                            Uri,
+                            SharedAccessKeyName,
+                            SharedAccessKey,
+                            TransportType);
+                    }
+                    else
+                    {
+                        ConnectionString = string.Format(ServiceBusNamespace.SasConnectionStringEntityPathFormat,
+                            Uri,
+                            SharedAccessKeyName,
+                            SharedAccessKey,
+                            TransportType,
+                            EntityPath);
+                    }
                 }
             }
         }
@@ -760,6 +812,186 @@ namespace ServiceBusExplorer.Forms
                     serviceBusHelper.ServiceBusNamespaces.Remove(key);
                 }
             }
+        }
+
+        #endregion
+
+        #region Entra ID Authentication Methods
+
+        /// <summary>
+        /// Handles the discovery of Service Bus namespaces using Entra ID authentication
+        /// </summary>
+        private async Task<List<ServiceBusNamespaceInfo>> DiscoverNamespacesAsync()
+        {
+            if (isDiscoveryInProgress)
+                return new List<ServiceBusNamespaceInfo>();
+
+            var namespaces = new List<ServiceBusNamespaceInfo>();
+
+            try
+            {
+                isDiscoveryInProgress = true;
+                
+                // Use tenant ID from UI if provided
+                var tenantId = string.IsNullOrWhiteSpace(txtTenantId.Text) ? null : txtTenantId.Text.Trim();
+                
+                var azureHelper = new AzureIdentityHelper();
+                currentCredential = azureHelper.CreateInteractiveBrowserCredential(tenantId);
+                
+                discoveredNamespaces = await azureHelper.DiscoverServiceBusNamespacesAsync(currentCredential);
+                namespaces.AddRange(discoveredNamespaces);
+                
+                return namespaces;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error discovering namespaces: {ex.Message}", "Discovery Error", 
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return new List<ServiceBusNamespaceInfo>();
+            }
+            finally
+            {
+                isDiscoveryInProgress = false;
+            }
+        }
+
+        /// <summary>
+        /// Handles authentication method selection change
+        /// </summary>
+        private void OnAuthenticationMethodChanged()
+        {
+            // This would be called when radio buttons are changed
+            // Toggle visibility of SAS vs Entra ID UI sections
+        }
+
+        private void rbSasAuthentication_CheckedChanged(object sender, EventArgs e)
+        {
+            if (rbSasAuthentication.Checked)
+            {
+                // Show SAS controls
+                lblEntityPath.Visible = true;
+                txtEntityPath.Visible = true;
+                lblIssuerName.Visible = true;
+                txtIssuerName.Visible = true;
+                lblIssuerSecret.Visible = true;
+                txtIssuerSecret.Visible = true;
+
+                // Hide Entra ID controls
+                lblTenantId.Visible = false;
+                txtTenantId.Visible = false;
+                btnDiscoverNamespaces.Visible = false;
+                lblDiscoveredNamespaces.Visible = false;
+                cboDiscoveredNamespaces.Visible = false;
+                progressBarDiscovery.Visible = false;
+
+                // Restore SAS validation logic
+                btnOk.Enabled = (!string.IsNullOrWhiteSpace(txtUri.Text) ||
+                                 !string.IsNullOrWhiteSpace(txtNamespace.Text)) &&
+                                !string.IsNullOrWhiteSpace(txtIssuerName.Text) &&
+                                !string.IsNullOrWhiteSpace(txtIssuerSecret.Text);
+
+                // Adjust layout
+                AdjustControlsLayout();
+            }
+        }
+
+        private void rbEntraIdAuthentication_CheckedChanged(object sender, EventArgs e)
+        {
+            if (rbEntraIdAuthentication.Checked)
+            {
+                // Hide SAS controls
+                lblEntityPath.Visible = false;
+                txtEntityPath.Visible = false;
+                lblIssuerName.Visible = false;
+                txtIssuerName.Visible = false;
+                lblIssuerSecret.Visible = false;
+                txtIssuerSecret.Visible = false;
+
+                // Show Entra ID controls
+                lblTenantId.Visible = true;
+                txtTenantId.Visible = true;
+                btnDiscoverNamespaces.Visible = true;
+                
+                // Clear discovered namespaces when switching modes
+                cboDiscoveredNamespaces.Items.Clear();
+                lblDiscoveredNamespaces.Visible = false;
+                cboDiscoveredNamespaces.Visible = false;
+
+                // Disable OK button until a namespace is selected for Entra ID
+                btnOk.Enabled = false;
+
+                // Adjust layout
+                AdjustControlsLayout();
+            }
+        }
+
+        private async void btnDiscoverNamespaces_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                btnDiscoverNamespaces.Enabled = false;
+                progressBarDiscovery.Visible = true;
+                cboDiscoveredNamespaces.Items.Clear();
+                
+                string tenantId = string.IsNullOrWhiteSpace(txtTenantId.Text) ? null : txtTenantId.Text.Trim();
+                
+                var namespaces = await DiscoverNamespacesAsync();
+                
+                if (namespaces != null && namespaces.Any())
+                {
+                    foreach (var ns in namespaces)
+                    {
+                        cboDiscoveredNamespaces.Items.Add(ns);
+                    }
+                    
+                    lblDiscoveredNamespaces.Visible = true;
+                    cboDiscoveredNamespaces.Visible = true;
+                }
+                else
+                {
+                    MessageBox.Show("No Service Bus namespaces were discovered. Please check your Azure credentials and permissions.", 
+                                  "No Namespaces Found", 
+                                  MessageBoxButtons.OK, 
+                                  MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error discovering namespaces: {ex.Message}", 
+                              "Discovery Error", 
+                              MessageBoxButtons.OK, 
+                              MessageBoxIcon.Error);
+            }
+            finally
+            {
+                progressBarDiscovery.Visible = false;
+                btnDiscoverNamespaces.Enabled = true;
+            }
+        }
+
+        private void cboDiscoveredNamespaces_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (cboDiscoveredNamespaces.SelectedItem is ServiceBusNamespaceInfo selectedNamespace)
+            {
+                // Auto-populate the namespace field
+                txtNamespace.Text = selectedNamespace.Name;
+                txtUri.Text = selectedNamespace.Endpoint;
+
+                // Enable OK button for Entra ID authentication when namespace is selected
+                if (rbEntraIdAuthentication.Checked)
+                {
+                    btnOk.Enabled = !string.IsNullOrWhiteSpace(txtUri.Text) && 
+                                    !string.IsNullOrWhiteSpace(txtNamespace.Text);
+                }
+            }
+        }
+
+        private void AdjustControlsLayout()
+        {
+            // This method can be used to adjust the vertical positioning of controls
+            // when switching between authentication modes
+            // For now, the static positioning should work, but this can be enhanced
+            // to dynamically adjust control positions if needed
         }
 
         #endregion

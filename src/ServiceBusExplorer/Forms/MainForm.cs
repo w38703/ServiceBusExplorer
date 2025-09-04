@@ -1231,20 +1231,30 @@ namespace ServiceBusExplorer.Forms
                             serviceBusTreeView.SelectedNode.EnsureVisible();
                             HandleNodeMouseClick(serviceBusTreeView.SelectedNode);
                         }
+                        WriteToLog($"[MainForm][Rules] Getting rules for subscription '{wrapper.SubscriptionDescription?.Name ?? "<null>"}' in topic '{wrapper.SubscriptionDescription?.TopicPath ?? "<null>"}'");
                         var rules = serviceBusHelper.GetRules(wrapper.SubscriptionDescription);
                         var ruleDescriptions = rules as RuleDescription[] ?? rules.ToArray();
+                        WriteToLog($"[MainForm][Rules] Retrieved {ruleDescriptions?.Length ?? 0} rules for subscription '{wrapper.SubscriptionDescription?.Name ?? "<null>"}'");
+                        
                         if (ruleDescriptions.Any())
                         {
+                            WriteToLog($"[MainForm][Rules] Processing {ruleDescriptions.Length} rules for subscription '{wrapper.SubscriptionDescription?.Name ?? "<null>"}'");
                             subscriptionNode.Nodes.Clear();
                             var rulesNode = subscriptionNode.Nodes.Add(RuleEntities, RuleEntities, RuleListIconIndex, RuleListIconIndex);
                             rulesNode.ContextMenuStrip = rulesContextMenuStrip;
                             rulesNode.Tag = new RuleWrapper(null, wrapper.SubscriptionDescription);
                             foreach (var rule in ruleDescriptions)
                             {
+                                WriteToLog($"[MainForm][Rules] Adding rule '{rule.Name}' to tree (Filter: {rule.Filter?.GetType()?.Name ?? "None"})");
                                 var ruleNode = rulesNode.Nodes.Add(rule.Name, rule.Name, RuleIconIndex, RuleIconIndex);
                                 ruleNode.ContextMenuStrip = ruleContextMenuStrip;
                                 ruleNode.Tag = new RuleWrapper(rule, wrapper.SubscriptionDescription);
                             }
+                            WriteToLog($"[MainForm][Rules] Completed processing {ruleDescriptions.Length} rules");
+                        }
+                        else
+                        {
+                            WriteToLog($"[MainForm][Rules] No rules found for subscription '{wrapper.SubscriptionDescription?.Name ?? "<null>"}'");
                         }
                     }
                     return;
@@ -4439,58 +4449,108 @@ namespace ServiceBusExplorer.Forms
 
             try
             {
+                WriteToLog($"[MainForm][ShowEntities] Starting ShowEntities for EntityType: {entityType}");
+                WriteToLog($"[MainForm][ShowEntities] serviceBusHelper null? {serviceBusHelper == null}");
+                WriteToLog($"[MainForm][ShowEntities] NamespaceUri null? {serviceBusHelper?.NamespaceUri == null}");
+                
                 if (serviceBusHelper != null && serviceBusHelper.NamespaceUri != null)
                 {
+                    WriteToLog($"[MainForm][ShowEntities] Namespace URI: {serviceBusHelper.NamespaceUri}");
+                    WriteToLog($"[MainForm][ShowEntities] Setting up tree view for entity loading...");
                     Cursor.Current = Cursors.WaitCursor;
                     serviceBusTreeView.SuspendDrawing();
                     serviceBusTreeView.SuspendLayout();
                     serviceBusTreeView.BeginUpdate();
                     treeNodesToLazyLoad = new List<TreeNode>();
+                    WriteToLog($"[MainForm][ShowEntities] Finding tree nodes...");
                     var queueListNode = FindNode(Constants.QueueEntities, rootNode);
                     var topicListNode = FindNode(Constants.TopicEntities, rootNode);
                     var eventHubListNode = FindNode(Constants.EventHubEntities, rootNode);
                     var notificationHubListNode = FindNode(Constants.NotificationHubEntities, rootNode);
                     var relayServiceListNode = FindNode(Constants.RelayEntities, rootNode);
+                    WriteToLog($"[MainForm][ShowEntities] Found nodes - Queue: {queueListNode != null}, Topic: {topicListNode != null}, EventHub: {eventHubListNode != null}, NotificationHub: {notificationHubListNode != null}, Relay: {relayServiceListNode != null}");
                     if (entityType == EntityType.All)
                     {
-                        serviceBusTreeView.Nodes.Clear();
-                        rootNode = serviceBusTreeView.Nodes.Add(serviceBusHelper.NamespaceUri.AbsoluteUri, serviceBusHelper.NamespaceUri.AbsoluteUri, AzureIconIndex, AzureIconIndex);
-                        rootNode.ContextMenuStrip = rootContextMenuStrip;
-                        if (SelectedEntities.Contains(Constants.QueueEntities))
+                        WriteToLog($"[MainForm][ShowEntities] EntityType.All - clearing and rebuilding tree");
+                        try
                         {
-                            queueListNode = rootNode.Nodes.Add(Constants.QueueEntities, Constants.QueueEntities, QueueListIconIndex, QueueListIconIndex);
-                            queueListNode.ContextMenuStrip = queuesContextMenuStrip;
+                            serviceBusTreeView.Nodes.Clear();
+                            WriteToLog($"[MainForm][ShowEntities] Tree cleared successfully");
+                            
+                            rootNode = serviceBusTreeView.Nodes.Add(serviceBusHelper.NamespaceUri.AbsoluteUri, serviceBusHelper.NamespaceUri.AbsoluteUri, AzureIconIndex, AzureIconIndex);
+                            WriteToLog($"[MainForm][ShowEntities] Root node created successfully");
+                            
+                            rootNode.ContextMenuStrip = rootContextMenuStrip;
+                            WriteToLog($"[MainForm][ShowEntities] Root context menu set successfully");
+                            
+                            if (SelectedEntities.Contains(Constants.QueueEntities))
+                            {
+                                WriteToLog($"[MainForm][ShowEntities] Adding Queue node...");
+                                queueListNode = rootNode.Nodes.Add(Constants.QueueEntities, Constants.QueueEntities, QueueListIconIndex, QueueListIconIndex);
+                                queueListNode.ContextMenuStrip = queuesContextMenuStrip;
+                                WriteToLog($"[MainForm][ShowEntities] Queue node created successfully");
+                            }
+                            else
+                            {
+                                WriteToLog($"[MainForm][ShowEntities] Queue node skipped - not in SelectedEntities");
+                            }
+                            
+                            if (SelectedEntities.Contains(Constants.TopicEntities))
+                            {
+                                WriteToLog($"[MainForm][ShowEntities] Adding Topic node...");
+                                topicListNode = rootNode.Nodes.Add(Constants.TopicEntities, Constants.TopicEntities, TopicListIconIndex, TopicListIconIndex);
+                                topicListNode.ContextMenuStrip = topicsContextMenuStrip;
+                                WriteToLog($"[MainForm][ShowEntities] Topic node created successfully");
+                            }
+                            else
+                            {
+                                WriteToLog($"[MainForm][ShowEntities] Topic node skipped - not in SelectedEntities");
+                            }
+
+                            WriteToLog($"[MainForm][ShowEntities] Tree rebuild completed successfully");
                         }
-                        if (SelectedEntities.Contains(Constants.TopicEntities))
+                        catch (Exception treeEx)
                         {
-                            topicListNode = rootNode.Nodes.Add(Constants.TopicEntities, Constants.TopicEntities, TopicListIconIndex, TopicListIconIndex);
-                            topicListNode.ContextMenuStrip = topicsContextMenuStrip;
+                            WriteToLog($"[MainForm][ShowEntities] ERROR during tree rebuild: {treeEx.Message}");
+                            WriteToLog($"[MainForm][ShowEntities] Tree rebuild stack trace: {treeEx.StackTrace}");
+                            throw;
                         }
 
                         // NOTE: Relays are not actually supported by Service Bus for Windows Server
                         if (serviceBusHelper.IsCloudNamespace)
                         {
+                            WriteToLog($"[MainForm][ShowEntities] Processing cloud namespace entities...");
                             if (SelectedEntities.Contains(Constants.EventHubEntities))
                             {
                                 eventHubListNode = rootNode.Nodes.Add(Constants.EventHubEntities, Constants.EventHubEntities, EventHubListIconIndex, EventHubListIconIndex);
                                 eventHubListNode.ContextMenuStrip = eventHubsContextMenuStrip;
+                                WriteToLog($"[MainForm][ShowEntities] EventHub node created");
                             }
                             if (SelectedEntities.Contains(Constants.NotificationHubEntities))
                             {
                                 notificationHubListNode = rootNode.Nodes.Add(Constants.NotificationHubEntities, Constants.NotificationHubEntities, NotificationHubListIconIndex, NotificationHubListIconIndex);
                                 notificationHubListNode.ContextMenuStrip = notificationHubsContextMenuStrip;
+                                WriteToLog($"[MainForm][ShowEntities] NotificationHub node created");
                             }
                             if (SelectedEntities.Contains(Constants.RelayEntities))
                             {
                                 relayServiceListNode = rootNode.Nodes.Add(Constants.RelayEntities, Constants.RelayEntities, RelayListIconIndex, RelayListIconIndex);
                                 relayServiceListNode.ContextMenuStrip = relayServicesContextMenuStrip;
+                                WriteToLog($"[MainForm][ShowEntities] Relay node created");
                             }
+                            WriteToLog($"[MainForm][ShowEntities] Cloud namespace entity creation completed");
                         }
                     }
                     updating = true;
+                    WriteToLog($"[MainForm][ShowEntities] Starting entity loading phase. IsCloudNamespace: {serviceBusHelper.IsCloudNamespace}");
+                    
                     if (serviceBusHelper.IsCloudNamespace)
                     {
-                        if (SelectedEntities.Contains(Constants.EventHubEntities) &&
+                        WriteToLog($"[MainForm][ShowEntities] Processing cloud namespace - checking EventHub entities");
+                        WriteToLog($"[MainForm][ShowEntities] NamespaceManager available: {serviceBusHelper.NamespaceManager != null}");
+                        
+                        if (serviceBusHelper.NamespaceManager != null && 
+                            SelectedEntities.Contains(Constants.EventHubEntities) &&
                             (entityType == EntityType.All ||
                             entityType == EntityType.EventHub))
                         {
@@ -4499,7 +4559,10 @@ namespace ServiceBusExplorer.Forms
 
                                 var eventHubs = await serviceBusHelper.NamespaceManager.GetEventHubsAsync();
                                 Cursor.Current = Cursors.WaitCursor;
-                                eventHubListNode.Nodes.Clear();
+                                if (eventHubListNode != null)
+                                {
+                                    eventHubListNode.Nodes.Clear();
+                                }
                                 if (eventHubs != null)
                                 {
                                     foreach (var eventHub in eventHubs)
@@ -4529,7 +4592,8 @@ namespace ServiceBusExplorer.Forms
                                 serviceBusTreeView.Nodes.Remove(eventHubListNode);
                             }
                         }
-                        if (SelectedEntities.Contains(Constants.NotificationHubEntities) &&
+                        if (serviceBusHelper.NotificationHubNamespaceManager != null &&
+                            SelectedEntities.Contains(Constants.NotificationHubEntities) &&
                             (entityType == EntityType.All ||
                             entityType == EntityType.NotificationHub))
                         {
@@ -4538,7 +4602,10 @@ namespace ServiceBusExplorer.Forms
                                 try
                                 {
                                     var notificationHubs = await serviceBusHelper.NotificationHubNamespaceManager.GetNotificationHubsAsync();
-                                    notificationHubListNode.Nodes.Clear();
+                                    if (notificationHubListNode != null)
+                                    {
+                                        notificationHubListNode.Nodes.Clear();
+                                    }
                                     if (notificationHubs != null)
                                     {
                                         foreach (var notificationHub in notificationHubs)
@@ -4577,7 +4644,8 @@ namespace ServiceBusExplorer.Forms
                                 serviceBusTreeView.Nodes.Remove(notificationHubListNode);
                             }
                         }
-                        if (SelectedEntities.Contains(Constants.RelayEntities) &&
+                        if (serviceBusHelper.RelayEntityAvailable &&
+                            SelectedEntities.Contains(Constants.RelayEntities) &&
                             (entityType == EntityType.All ||
                             entityType == EntityType.Relay))
                         {
@@ -4585,9 +4653,11 @@ namespace ServiceBusExplorer.Forms
                             {
                                 var relayServices = serviceBusHelper.GetRelays(MainForm.SingletonMainForm.ServerTimeout);
 
-                                relayServiceListNode.Text = Constants.RelayEntities;
-
-                                relayServiceListNode.Nodes.Clear();
+                                if (relayServiceListNode != null)
+                                {
+                                    relayServiceListNode.Text = Constants.RelayEntities;
+                                    relayServiceListNode.Nodes.Clear();
+                                }
                                 if (relayServices != null)
                                 {
                                     foreach (var relayService in relayServices)
@@ -4618,36 +4688,64 @@ namespace ServiceBusExplorer.Forms
                         }
                     }
 
-                    if (SelectedEntities.Contains(Constants.QueueEntities) &&
+                    WriteToLog($"[MainForm][ShowEntities] Completed cloud namespace processing, moving to queue processing");
+                    WriteToLog($"[MainForm][ShowEntities] QueueEntityAvailable: {serviceBusHelper.QueueEntityAvailable}");
+                    WriteToLog($"[MainForm][ShowEntities] Contains QueueEntities: {SelectedEntities.Contains(Constants.QueueEntities)}");
+                    WriteToLog($"[MainForm][ShowEntities] EntityType check: {entityType} == All? {entityType == EntityType.All}");
+                    
+                    if (serviceBusHelper.QueueEntityAvailable &&
+                        SelectedEntities.Contains(Constants.QueueEntities) &&
                         (entityType == EntityType.All ||
                          entityType == EntityType.Queue))
                     {
                         try
                         {
+                            WriteToLog($"[MainForm][Queues] Starting queue enumeration. Helper available: {serviceBusHelper != null}");
+                            WriteToLog($"[MainForm][Queues] Filter: '{FilterExpressionHelper.QueueFilterExpression ?? "<null>"}', Timeout: {MainForm.SingletonMainForm?.ServerTimeout ?? -1}");
+                            WriteToLog($"[MainForm][Queues] About to call GetQueues...");
                             var queues = serviceBusHelper.GetQueues(FilterExpressionHelper.QueueFilterExpression,
                                 MainForm.SingletonMainForm.ServerTimeout);
-                            queueListNode.Text = string.Format("{0} {1}", queues.Count(), string.IsNullOrWhiteSpace(FilterExpressionHelper.QueueFilterExpression)
-                                ? Constants.QueueEntities
-                                : FilteredQueueEntities);
+                            WriteToLog($"[MainForm][Queues] GetQueues returned. Count: {queues?.Count() ?? -1}");
+                            if (queueListNode != null)
+                            {
+                                queueListNode.Text = string.Format("{0} {1}", queues.Count(), string.IsNullOrWhiteSpace(FilterExpressionHelper.QueueFilterExpression)
+                                    ? Constants.QueueEntities
+                                    : FilteredQueueEntities);
+                                WriteToLog($"[MainForm][Queues] Updated queueListNode.Text to '{queueListNode.Text}'");
 
-                            queueListNode.Nodes.Clear();
+                                queueListNode.Nodes.Clear();
+                                WriteToLog($"[MainForm][Queues] Cleared queue nodes");
+                            }
+                            else
+                            {
+                                WriteToLog($"[MainForm][Queues] queueListNode is null - cannot update text or clear nodes");
+                            }
                             if (queues != null)
                             {
+                                WriteToLog($"[MainForm][Queues] Processing {queues.Count()} queues...");
                                 foreach (var queue in queues)
                                 {
                                     if (string.IsNullOrWhiteSpace(queue.Path))
                                     {
+                                        WriteToLog($"[MainForm][Queues] Skipping queue with null/empty path");
                                         continue;
                                     }
-                                    CreateNode(queue.Path, queue, queueListNode, true);
+                                    WriteToLog($"[MainForm][Queues] Creating node for queue '{queue.Path}'");
+                                    if (queueListNode != null)
+                                    {
+                                        CreateNode(queue.Path, queue, queueListNode, true);
+                                    }
                                 }
                             }
-                            if (entityType == EntityType.Queue)
+                            WriteToLog($"[MainForm][Queues] Completed queue node creation");
+                            if (entityType == EntityType.Queue && queueListNode != null)
                             {
+                                WriteToLog($"[MainForm][Queues] Setting selected node to queueListNode");
                                 serviceBusTreeView.SelectedNode = queueListNode;
                                 serviceBusTreeView.SelectedNode.EnsureVisible();
                                 HandleNodeMouseClick(queueListNode);
                             }
+                            WriteToLog($"[MainForm][Queues] Queue enumeration completed successfully");
                         }
                         catch (Exception ex) when (FilterOutException(ex))
                         {
@@ -4655,41 +4753,90 @@ namespace ServiceBusExplorer.Forms
                             {
                                 ex = ((AggregateException)ex).InnerExceptions.First();
                             }
-                            WriteToLog($"Failed to retrieve Service Bus queues. Exception: {ex}");
+                            WriteToLog($"[MainForm][Queues] Failed to retrieve Service Bus queues. Exception: {ex}");
+                            WriteToLog($"[MainForm][Queues] Exception Type: {ex.GetType().FullName}");
+                            WriteToLog($"[MainForm][Queues] Stack Trace: {ex.StackTrace}");
                             serviceBusTreeView.Nodes.Remove(queueListNode);
                         }
                     }
-                    if (SelectedEntities.Contains(Constants.TopicEntities) &&
+                    // In Entra ID partial migration (Phase 6.1) only queues are initialized; guard others.
+                    WriteToLog($"[MainForm][ShowEntities] Checking topic processing...");
+                    WriteToLog($"[MainForm][ShowEntities] TopicEntityAvailable: {serviceBusHelper.TopicEntityAvailable}");
+                    WriteToLog($"[MainForm][ShowEntities] Contains TopicEntities: {SelectedEntities.Contains(Constants.TopicEntities)}");
+                    WriteToLog($"[MainForm][ShowEntities] EntityType check: {entityType} == All? {entityType == EntityType.All} || {entityType} == Topic? {entityType == EntityType.Topic}");
+                    
+                    if (serviceBusHelper.TopicEntityAvailable &&
+                        SelectedEntities.Contains(Constants.TopicEntities) &&
                         (entityType == EntityType.All ||
                          entityType == EntityType.Topic))
                     {
+                        WriteToLog($"[MainForm][Topics] Starting topic enumeration...");
                         try
                         {
+                            WriteToLog($"[MainForm][Topics] About to call GetTopics...");
                             var topics = serviceBusHelper.GetTopics(FilterExpressionHelper.TopicFilterExpression,
                                 MainForm.SingletonMainForm.ServerTimeout);
-                            topicListNode.Text = string.Format("{0} {1}", topics.Count(), string.IsNullOrWhiteSpace(FilterExpressionHelper.TopicFilterExpression)
-                                ? Constants.TopicEntities
-                                : FilteredTopicEntities);
-                            topicListNode.Nodes.Clear();
+                            WriteToLog($"[MainForm][Topics] GetTopics returned. Topics null? {topics == null}");
+                            
                             if (topics != null)
                             {
+                                WriteToLog($"[MainForm][Topics] About to call topics.Count()...");
+                                var topicCount = topics.Count();
+                                WriteToLog($"[MainForm][Topics] Topic count: {topicCount}");
+                                
+                                if (topicListNode != null)
+                                {
+                                    WriteToLog($"[MainForm][Topics] Setting topicListNode.Text...");
+                                    topicListNode.Text = string.Format("{0} {1}", topicCount, string.IsNullOrWhiteSpace(FilterExpressionHelper.TopicFilterExpression)
+                                        ? Constants.TopicEntities
+                                        : FilteredTopicEntities);
+                                    WriteToLog($"[MainForm][Topics] topicListNode.Text set to: '{topicListNode.Text}'");
+                                    
+                                    WriteToLog($"[MainForm][Topics] Clearing topicListNode.Nodes...");
+                                    topicListNode.Nodes.Clear();
+                                    WriteToLog($"[MainForm][Topics] topicListNode.Nodes cleared");
+                                }
+                                else
+                                {
+                                    WriteToLog($"[MainForm][Topics] topicListNode is null");
+                                }
+                            }
+                            else
+                            {
+                                WriteToLog($"[MainForm][Topics] topics is null!");
+                            }
+                            
+                            if (topics != null && topicListNode != null)
+                            {
+                                WriteToLog($"[MainForm][Topics] Starting topic iteration...");
                                 foreach (var topic in topics)
                                 {
+                                    WriteToLog($"[MainForm][Topics] Processing topic: {topic?.Path ?? "<null>"}");
                                     if (string.IsNullOrWhiteSpace(topic.Path))
                                     {
+                                        WriteToLog($"[MainForm][Topics] Skipping topic with null/empty path");
                                         continue;
                                     }
+                                    WriteToLog($"[MainForm][Topics] Creating node for topic '{topic.Path}'");
                                     var entityNode = CreateNode(topic.Path, topic, topicListNode, true);
+                                    WriteToLog($"[MainForm][Topics] Node created for topic '{topic.Path}', entityNode null? {entityNode == null}");
+                                    
+                                    WriteToLog($"[MainForm][Topics] Calling LazyLoadNode for topic '{topic.Path}'");
                                     LazyLoadNode(entityNode);
+                                    WriteToLog($"[MainForm][Topics] LazyLoadNode completed for topic '{topic.Path}'");
                                 }
+                                WriteToLog($"[MainForm][Topics] Topic iteration completed");
 
                             }
-                            if (entityType == EntityType.Topic)
+                            WriteToLog($"[MainForm][Topics] Checking if entityType == Topic...");
+                            if (entityType == EntityType.Topic && topicListNode != null)
                             {
+                                WriteToLog($"[MainForm][Topics] Setting selected node and handling click...");
                                 serviceBusTreeView.SelectedNode = topicListNode;
                                 serviceBusTreeView.SelectedNode.EnsureVisible();
                                 HandleNodeMouseClick(topicListNode);
                             }
+                            WriteToLog($"[MainForm][Topics] Topic processing completed successfully");
                         }
                         catch (Exception ex) when (FilterOutException(ex))
                         {
@@ -4794,10 +4941,13 @@ namespace ServiceBusExplorer.Forms
 
                             IAsyncEnumerator<NamespaceTopicResource> enumerator = topics.GetAsyncEnumerator();
 
-                            topicListNode.Text = string.IsNullOrWhiteSpace(FilterExpressionHelper.TopicFilterExpression)
-                                ? Constants.TopicEntities
-                                : FilteredTopicEntities;
-                            topicListNode.Nodes.Clear();
+                            if (topicListNode != null)
+                            {
+                                topicListNode.Text = string.IsNullOrWhiteSpace(FilterExpressionHelper.TopicFilterExpression)
+                                    ? Constants.TopicEntities
+                                    : FilteredTopicEntities;
+                                topicListNode.Nodes.Clear();
+                            }
 
                             if (topics != null)
                             {
@@ -4967,18 +5117,49 @@ namespace ServiceBusExplorer.Forms
         {
             try
             {
+                WriteToLog($"[LazyLoadNode] Starting for entityNode: {entityNode?.Text ?? "<null>"}, Tag type: {entityNode?.Tag?.GetType()?.Name ?? "<null>"}");
+                
                 if (entityNode.Tag is TopicDescription)
                 {
                     var topic = (TopicDescription)entityNode.Tag;
-                    var subscriptions = serviceBusHelper.GetSubscriptions(topic,
-                        FilterExpressionHelper.SubscriptionFilterExpression);
+                    WriteToLog($"[LazyLoadNode] Processing TopicDescription for topic: {topic?.Path ?? "<null>"}");
+                    WriteToLog($"[LazyLoadNode] serviceBusHelper null? {serviceBusHelper == null}");
+                    WriteToLog($"[LazyLoadNode] FilterExpressionHelper.SubscriptionFilterExpression: '{FilterExpressionHelper.SubscriptionFilterExpression ?? "<null>"}'");
+                    WriteToLog($"[LazyLoadNode] About to call GetSubscriptions...");
+                    
+                    IEnumerable<SubscriptionDescription> subscriptions = null;
+                    try
+                    {
+                        subscriptions = serviceBusHelper.GetSubscriptions(topic,
+                            FilterExpressionHelper.SubscriptionFilterExpression);
+                        WriteToLog($"[LazyLoadNode] GetSubscriptions returned. Subscriptions null? {subscriptions == null}");
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteToLog($"[LazyLoadNode] GetSubscriptions failed with exception: {ex.GetType().Name}: {ex.Message}");
+                        WriteToLog($"[LazyLoadNode] This is likely due to missing Phase 6.3 Subscription support for Entra ID mode");
+                        // For now, skip subscription processing in Entra ID mode
+                        WriteToLog($"[LazyLoadNode] Skipping subscription processing for topic '{topic.Path}' due to modern SDK limitation");
+                        return;
+                    }
+                    
+                    if (subscriptions == null)
+                    {
+                        WriteToLog($"[LazyLoadNode] Subscriptions is null, returning early");
+                        return;
+                    }
+                    
+                    WriteToLog($"[LazyLoadNode] About to convert subscriptions to list...");
                     var subscriptionDescriptions =
                         subscriptions as IList<SubscriptionDescription> ?? subscriptions.ToList();
+                    WriteToLog($"[LazyLoadNode] Subscription count: {subscriptionDescriptions?.Count() ?? 0}");
+                    
                     if ((subscriptions != null &&
                          subscriptionDescriptions.Any()) ||
                         !string.IsNullOrWhiteSpace(
                             FilterExpressionHelper.SubscriptionFilterExpression))
                     {
+                        WriteToLog($"[LazyLoadNode] Processing subscriptions for topic '{topic.Path}'");
                         entityNode.Nodes.Clear();
                         var subscriptionsNode = entityNode.Nodes.Add(SubscriptionEntities,
                             SubscriptionEntities, SubscriptionListIconIndex,
@@ -4993,6 +5174,7 @@ namespace ServiceBusExplorer.Forms
                             FilterExpressionHelper.SubscriptionFilterExpression);
                         foreach (var subscription in subscriptionDescriptions)
                         {
+                            WriteToLog($"[LazyLoadNode] Processing subscription: {subscription?.Name ?? "<null>"}");
                             var subscriptionNode = subscriptionsNode.Nodes.Add(subscription.Name,
                                 GetNameAndMessageCountText(subscription.Name, subscription.MessageCountDetails),
                                 subscription.Status == EntityStatus.Active
@@ -5014,6 +5196,11 @@ namespace ServiceBusExplorer.Forms
                             treeNodesToLazyLoad.Add(subscriptionNode);
                             ApplyColor(subscriptionNode, true);
                         }
+                        WriteToLog($"[LazyLoadNode] Completed processing {subscriptionDescriptions.Count()} subscriptions");
+                    }
+                    else
+                    {
+                        WriteToLog($"[LazyLoadNode] No subscriptions to process for topic '{topic.Path}'");
                     }
                 }
                 else if (entityNode.Tag is SubscriptionWrapper)
@@ -5047,9 +5234,12 @@ namespace ServiceBusExplorer.Forms
                     }
                     ApplyColor(subscriptionNode, true);
                 }
+                WriteToLog($"[LazyLoadNode] Successfully completed for entityNode: {entityNode?.Text ?? "<null>"}");
             }
             catch (Exception ex)
             {
+                WriteToLog($"[LazyLoadNode] Exception caught: {ex.GetType().Name}: {ex.Message}");
+                WriteToLog($"[LazyLoadNode] Stack trace: {ex.StackTrace}");
                 HandleException(ex);
             }
         }
@@ -6350,16 +6540,70 @@ namespace ServiceBusExplorer.Forms
 
         private string GetNameAndMessageCountText(string name, MessageCountDetails details)
         {
+            WriteToLog($"[GetNameAndMessageCountText] Processing '{name}', details null? {details == null}");
+            if (details != null)
+            {
+                WriteToLog($"[GetNameAndMessageCountText] ActiveMessageCount: {details.ActiveMessageCount}, DeadLetterMessageCount: {details.DeadLetterMessageCount}");
+            }
+            
             var sb = new StringBuilder();
             sb.Append(name);
             if (showMessageCount && SelectedMessageCounts.Any())
             {
+                WriteToLog($"[GetNameAndMessageCountText] showMessageCount: {showMessageCount}, SelectedMessageCounts.Count: {SelectedMessageCounts.Count()}");
                 sb.Append(" (");
-                var counts = SelectedMessageCounts.Select(smc => messageCountRetriever[smc](details));
-                sb.Append(string.Join(", ", counts));
+                
+                // Try to get runtime message counts from our static cache first for subscriptions
+                var runtimeCounts = GetRuntimeCountsFromCache(name);
+                if (runtimeCounts.HasValue)
+                {
+                    WriteToLog($"[GetNameAndMessageCountText] Using runtime cache for '{name}': Active={runtimeCounts.Value.active}, DeadLetter={runtimeCounts.Value.deadLetter}");
+                    // Use the runtime counts instead of MessageCountDetails
+                    var countValues = new List<long>();
+                    foreach (var smc in SelectedMessageCounts)
+                    {
+                        switch (smc)
+                        {
+                            case Constants.ActiveMessages:
+                                countValues.Add(runtimeCounts.Value.active);
+                                break;
+                            case Constants.DeadLetterMessages:
+                                countValues.Add(runtimeCounts.Value.deadLetter);
+                                break;
+                            default:
+                                countValues.Add(messageCountRetriever[smc](details));
+                                break;
+                        }
+                    }
+                    sb.Append(string.Join(", ", countValues));
+                }
+                else
+                {
+                    WriteToLog($"[GetNameAndMessageCountText] Using MessageCountDetails fallback for '{name}'");
+                    var counts = SelectedMessageCounts.Select(smc => messageCountRetriever[smc](details));
+                    sb.Append(string.Join(", ", counts));
+                }
+                
                 sb.Append(")");
             }
             return sb.ToString();
+        }
+        
+        private (long active, long deadLetter)? GetRuntimeCountsFromCache(string name)
+        {
+            // Try to find this subscription in our runtime cache
+            foreach (var key in ServiceBusExplorer.WindowsAzure.MessageCountCache.GetAllRuntimeKeys())
+            {
+                if (key.EndsWith($"/{name}") || key == name)
+                {
+                    var counts = ServiceBusExplorer.WindowsAzure.MessageCountCache.GetRuntimeMessageCounts(key);
+                    WriteToLog($"[GetRuntimeCountsFromCache] Found runtime counts for '{name}' with key '{key}': Active={counts.active}, DeadLetter={counts.deadLetter}");
+                    return counts;
+                }
+            }
+            
+            WriteToLog($"[GetRuntimeCountsFromCache] No runtime counts found for '{name}'");
+            return null;
         }
 
         private void ReapplyColors(TreeNode parentNode)
